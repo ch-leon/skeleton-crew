@@ -34,6 +34,8 @@ npm run preview
 
 `npm run build` type-checks TypeScript and creates static files in `dist/`. Vite’s base is `/skeleton-crew/`, including production asset URLs. Serve the build over HTTP rather than opening `index.html` as a file. No environment variables are needed.
 
+The ship cutaways, room interiors, crew sprites, portraits and ferryman illustration come from two original paintings. For the source images, sprite dimensions and texture preparation command, see the [Hollow Sea artwork guide](art/README.md).
+
 Combat lives in `src/combat.ts`, independent of canvas/DOM. Vitest covers pause invariance, power limits, wards/dodge, crew movement/morale, reload/traits, flooding/pumps, spreading fire, crew damage control, enemy fire and battle outcomes. Twenty seeded first battles also check average pacing against the 180–300 second target. Rendering is in `src/render.ts`; voyage and touch controls are in `src/main.ts`. See [the short specification](docs/SPEC.md) and [validation record](docs/VALIDATION.md).
 
 ## GitHub Pages
@@ -44,4 +46,4 @@ In the repository’s **Settings → Pages → Build and deployment → Source**
 - `.github/workflows/pages.yml` runs tests/build on every push to `main` (or manual dispatch), uploads `dist`, and deploys using GitHub’s Pages Actions and OIDC. No deployment secrets are needed.
 - The workflow uses a `github-pages` environment and serialized deployments. Check its deployment URL and job status in Actions after merging.
 
-Physical iPhone Safari verification is still required, especially browser toolbar/safe-area behavior. Browser automation uses phone-sized Chromium viewports; it does not establish Safari device compatibility by itself.
+The battle and Widow’s Passage layouts have been exercised in phone-sized WebKit and Chromium viewports. A physical iPhone Safari playthrough is still needed to verify the browser toolbar and safe-area behavior on a device.

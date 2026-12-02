@@ -1,5 +1,7 @@
 import './style.css';
-import { allocate, createCombat, ROOM_NAMES, step, SYSTEMS, type Combat, type System } from './combat';
+import { allocate, createCombat, ROOM_NAMES, step, SYSTEMS, type Combat, type Pirate, type System } from './combat';
+import { portraitUrl } from './battle-art';
+import ferrymanUrl from './assets/hollow-sea/ferryman.webp';
 import { drawBattle, type Box } from './render';
 import { mountChart } from './chart-view';
 import { nodeAt } from './chart';
@@ -19,6 +21,7 @@ document.head.appendChild(icon);
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const symbols: Record<System, string> = { cannons: '✹', ward: '◇', sails: '≋', pumps: '⚓' };
 const labels: Record<System, string> = { cannons: 'Cannons', ward: 'Ward-witch', sails: 'Sails', pumps: 'Bilge pumps' };
+const crewColors = ['#e3b474', '#91d6af', '#82b8cf', '#d5a4ce', '#b6cc79'];
 let run = createRun(crypto.getRandomValues(new Uint32Array(1))[0]);
 const features: FeatureAdapters = {
   boarding: {
@@ -96,8 +99,18 @@ function closeModal() { boardingView?.dispose(); boardingView = null; document.q
 function showEncounter() {
   if (modal) return;
   const visitId = run.activeVisit!.id;
-  const e = encounters[nodeAt(run.chart, run.currentNode)!.encounterId!];
-  overlay(`<p class="eyebrow">CAPTAIN’S DECISION</p><h2 id="dialog-title">${e.title}</h2><p class="story">${e.text}</p><div class="choices">${e.choices.map((ch, i) => `<button data-choice="${i}" class="choice" ${run.gold + ch.gold < 0 ? 'disabled' : ''}><strong>${ch.title}</strong><small>${ch.effect}${run.gold + ch.gold < 0 ? ' · Not enough gold' : ''}</small></button>`).join('')}</div>`);
+  const encounterId = nodeAt(run.chart, run.currentNode)!.encounterId!;
+  const encounter = encounters[encounterId];
+  const choices = encounter.choices.map((choice, i) => {
+    const unaffordable = run.gold + choice.gold < 0;
+    return `<button data-choice="${i}" class="choice" ${unaffordable ? 'disabled' : ''}><strong>${choice.title}</strong><small>${choice.effect}${unaffordable ? ' · Not enough gold' : ''}</small></button>`;
+  }).join('');
+  const content = `<p class="eyebrow">CAPTAIN’S DECISION</p><h2 id="dialog-title">${encounter.title}</h2><p class="story">${encounter.text}</p><div class="choices">${choices}</div>`;
+  if (encounterId === 'widows-passage') {
+    overlay(`<div class="passage-art"><img src="${ferrymanUrl}" alt="A hooded ferryman raises a lantern from his boat."></div><div class="passage-story">${content}</div>`, 'widows-passage');
+  } else {
+    overlay(content);
+  }
   document.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach(b => b.addEventListener('click', () => {
     if (!completeVisit(run, visitId, { kind: 'encounter', choice: Number(b.dataset.choice) })) return;
     closeModal(); if (run.terminalOutcome) finish(false); else renderMap();
@@ -114,6 +127,13 @@ function showHelp() {
   overlay(`<p class="eyebrow">A CAPTAIN’S FIELD GUIDE</p><h2 id="dialog-title">Command the chaos.</h2><div class="help-grid"><div><b>01 / Pause & plan</b><p>Fog advances only on sailing. Select a chart node to preview its passage, then confirm Sail. Touch the battlefield to pause. Give orders, then tap Resume. Space also pauses on desktop.</p></div><div><b>02 / Give orders</b><p>Tap a pirate below, then a friendly room. Crew walk there and automatically fight fires, seal holes, and repair.</p></div><div><b>03 / Fire at will</b><p>Tap Cannons on the power rail, then an enemy room. Cannons repeat fire when charged. Ward absorbs hits.</p></div><div><b>04 / Mind the power</b><p>Six power total. Use − to free power, then + to assign it. Sails dodge; pumps drain water. Morale below 35 slows crew.</p></div></div><p class="story help-traits">Rook reloads faster at Cannons. Nell repairs faster. Vesper boosts the Ward-witch. Keep them out of fire. ${features.boarding ? 'Select a pirate, open Board / retreat, choose Board, then tap an enemy room. Abroad pirates can move between enemy rooms. Retreat returns them home; orders queue while paused.' : 'Boarding orders are unavailable on this voyage.'} ${features.port ? 'Lantern Cay offers supplies. Fog stays still while shopping.' : 'Lantern Cay’s shop is unavailable on this voyage.'}</p><button id="close" class="primary">Aye, captain →</button>`);
   document.querySelector('#close')!.addEventListener('click', () => { closeModal(); if (battle) updateBattleUI(); });
 }
+function crewAvatar(pirate: Pirate, index: number) {
+  const portrait = portraitUrl(pirate);
+  const image = portrait ? `<img src="${portrait}" alt="" draggable="false">` : '';
+  const initials = pirate.name.split(/\s+/).map(n => n[0]).join('').slice(0, 2);
+  const color = crewColors[index % crewColors.length];
+  return `<span aria-hidden="true" class="crew-avatar avatar-${index}" style="--crew-color:${color}">${initials}${image}</span>`;
+}
 function startBattle() {
   disposeView(); screen = 'battle'; selected = null; mode = 'inspect';
   const player = playerShip();
@@ -122,9 +142,12 @@ function startBattle() {
   app.innerHTML = header() + `<main class="battle-screen"><div class="battle-status"><div class="ship-status"><span class="status-label">THE WAYWARD</span><span class="hull-bar"><i id="player-hull-bar"></i></span><b id="player-hull"></b><span class="ward-label" id="player-ward"></span></div><div class="time-label" id="battle-time">00:00</div><div class="ship-status enemy-status"><span class="status-label">${boss ? 'PALE SOVEREIGN' : 'BLACK FIN'}</span><span class="hull-bar"><i id="enemy-hull-bar"></i></span><b id="enemy-hull"></b><span class="ward-label" id="enemy-ward"></span></div></div>
     <div class="battlefield" id="battlefield"><canvas id="battle-canvas" aria-label="Side-on cutaway view of your ship on the left and the enemy ship on the right"></canvas><div id="room-controls"></div><div class="pause-banner" id="pause-banner"><span>Ⅱ TACTICAL PAUSE</span><small>Give your orders. Take your time.</small></div></div>
     <div class="command-strip"><span id="command-hint" aria-live="polite"></span><span class="charge-badge" id="charge-badge"></span><span class="last-event" id="last-event"></span><button class="orders-button" id="boarding-orders">Board / retreat</button><button class="resume" id="pause">Resume ▶</button></div>
-    <div class="crew-roster">${player.crew.map((p, i) => `<button class="crew-card" data-crew="${crewId(i)}" aria-label="Select ${p.name}, ${p.trait}"><span class="crew-avatar avatar-${i}" style="--crew-color:${['#e3b474','#91d6af','#82b8cf','#d5a4ce','#b6cc79'][i % 5]}">${p.name.split(/\s+/).map(n => n[0]).join('').slice(0, 2)}</span><span class="crew-info"><strong>${p.name} <small>${p.trait}</small></strong><span class="crew-location" id="crew-location-${i}"></span><span class="morale-track"><i id="morale-${i}"></i></span></span><span class="crew-vitals"><span id="crew-morale-${i}"></span><small id="crew-health-${i}"></small></span></button>`).join('')}</div>
+    <div class="crew-roster">${player.crew.map((p, i) => `<button class="crew-card" data-crew="${crewId(i)}" aria-label="Select ${p.name}, ${p.trait}">${crewAvatar(p, i)}<span class="crew-info"><strong>${p.name} <small>${p.trait}</small></strong><span class="crew-location" id="crew-location-${i}"></span><span class="morale-track"><i id="morale-${i}"></i></span></span><span class="crew-vitals"><span id="crew-morale-${i}"></span><small id="crew-health-${i}"></small></span></button>`).join('')}</div>
     <div class="power-rail"><div class="power-budget"><small>POWER</small><strong id="power-free">0<span>/6</span></strong></div>${SYSTEMS.map(s => `<div class="system" data-system="${s}"><button class="system-label" data-select-system="${s}" aria-label="${s === 'cannons' ? 'Select cannons to target enemy room' : labels[s] + ' information'}"><span>${symbols[s]}</span><strong>${labels[s]}</strong><small id="system-detail-${s}"></small></button><div class="power-controls"><button data-power="${s}" data-delta="-1" aria-label="Remove power from ${labels[s]}">−</button><div class="power-pips" id="pips-${s}"></div><button data-power="${s}" data-delta="1" aria-label="Add power to ${labels[s]}">+</button></div></div>`).join('')}</div></main>`;
   bindHeader();
+  app.querySelectorAll<HTMLImageElement>('.crew-avatar img').forEach(image => {
+    image.addEventListener('error', () => image.remove(), { once: true });
+  });
   document.querySelector('#pause')!.addEventListener('click', togglePause);
   document.querySelector('#battlefield')!.addEventListener('click', e => { if ((e.target as HTMLElement).tagName !== 'BUTTON') { pause(); updateBattleUI(); } });
   document.querySelectorAll<HTMLButtonElement>('[data-crew]').forEach(b => b.addEventListener('click', () => { pause(); const id = b.dataset.crew!; const pirate = player.crew.find((_, i) => crewId(i) === id); if (!pirate || pirate.health <= 0) return; selected = selected === id ? null : id; mode = selected === null ? 'inspect' : 'move'; updateBattleUI(); }));
@@ -158,13 +181,17 @@ function showBoarding() {
 }
 function pause() { if (battle && !battle.result) { battle.paused = true; accumulated = 0; updateBattleUI(); } }
 function togglePause() { if (!battle || battle.result || modal || matchMedia('(orientation: portrait)').matches) return; battle.paused = !battle.paused; accumulated = 0; updateBattleUI(); }
-function roomClick(enemy: boolean, index: number) {
-  const player = playerShip();
+function roomClick(enemy: boolean, index: number, point?: { x: number; y: number }) {
   if (!battle || modal || battle.result) return;
   if (!battle.paused) { pause(); return; }
   if (!enemy && selected === null && mode === 'inspect') {
-    const i = player.crew.findIndex(p => p.room === index && p.health > 0 && (!('shipId' in p) || p.shipId === 'player') && !('transit' in p && p.transit));
-    if (i >= 0) { selected = crewId(i); mode = 'move'; }
+    const candidates = boxes.find(b => !b.enemy && b.index === index)?.crewTargets ?? [];
+    let closest = Infinity, id: string | undefined;
+    for (const candidate of candidates) {
+      const distance = point ? Math.hypot(candidate.x - point.x, candidate.y - point.y) : 0;
+      if (distance < closest) { closest = distance; id = candidate.id; }
+    }
+    if (id) { selected = id; mode = 'move'; }
   } else {
     const result = routeRoomOrder(battle, mode, selected, enemy ? 'enemy' : 'player', index, features);
     if (!result.ok) battle.events.push(result.reason);
@@ -183,7 +210,11 @@ function draw() {
   if (key !== lastLayout || !document.querySelector('.room-hit')) {
     lastLayout = key;
     document.querySelector('#room-controls')!.innerHTML = boxes.map(b => `<button class="room-hit" data-room="${b.index}" data-enemy="${b.enemy}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px" aria-label="${roomActionLabel(mode, b.enemy ? 'enemy' : 'player', b.index)}"></button>`).join('');
-    document.querySelectorAll<HTMLButtonElement>('.room-hit').forEach(b => b.addEventListener('click', () => roomClick(b.dataset.enemy === 'true', Number(b.dataset.room))));
+    document.querySelectorAll<HTMLButtonElement>('.room-hit').forEach(b => b.addEventListener('click', event => {
+      const area = canvas.getBoundingClientRect();
+      const point = event.detail ? { x: event.clientX - area.left, y: event.clientY - area.top } : undefined;
+      roomClick(b.dataset.enemy === 'true', Number(b.dataset.room), point);
+    }));
   }
 }
 function updateBattleUI() {
@@ -206,7 +237,7 @@ function updateBattleUI() {
   player.crew.forEach((p, i) => {
     set(`crew-location-${i}`, p.health <= 0 ? 'Incapacitated' : locationLabel(p));
     set(`crew-morale-${i}`, `${Math.round(p.morale)} MRL`); set(`crew-health-${i}`, `${Math.ceil(p.health)} HP`);
-    const bar = document.getElementById(`morale-${i}`)! as HTMLElement; bar.style.width = `${p.morale}%`; bar.style.background = p.morale < 35 ? '#ee936e' : ['#e3b474', '#91d6af', '#82b8cf', '#d5a4ce', '#b6cc79'][i % 5];
+    const bar = document.getElementById(`morale-${i}`)! as HTMLElement; bar.style.width = `${p.morale}%`; bar.style.background = p.morale < 35 ? '#ee936e' : crewColors[i % crewColors.length];
     document.querySelector(`[data-crew="${crewId(i)}"]`)!.classList.toggle('selected', selected === crewId(i));
   });
   boardingView?.render?.();

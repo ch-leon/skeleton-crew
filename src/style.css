@@ -25,3 +25,70 @@ body.in-battle{overflow:hidden}.charge-badge{font:9px var(--mono);color:var(--br
 .command-strip #command-hint{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #boarding-root{max-height:180px;overflow:auto}
 @media(max-height:470px) and (orientation:landscape){.crew-card{flex-basis:210px}.unavailable-port{padding-top:12px}}
+
+.crew-avatar {
+  position: relative;
+}
+.crew-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.widows-passage {
+  --passage-edge: 20px;
+  padding: max(var(--passage-edge), env(safe-area-inset-top))
+           max(var(--passage-edge), env(safe-area-inset-right))
+           max(var(--passage-edge), env(safe-area-inset-bottom))
+           max(var(--passage-edge), env(safe-area-inset-left));
+}
+.widows-passage .modal {
+  display: grid;
+  grid-template-columns: min(25vw, 208px) minmax(0, 1fr);
+  width: min(760px, 100%);
+  min-height: min(210px, 100%);
+  max-height: 100%;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.passage-art {
+  position: relative;
+  border-right: 1px solid #4c6252;
+}
+.passage-art img {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+.passage-story {
+  min-width: 0;
+  padding: 19px 20px;
+}
+.passage-story .eyebrow { margin-bottom: 9px; }
+.passage-story .story { color: #c5d1c8; }
+.passage-story .choices {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.passage-story .choice {
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.passage-story .choice small { line-height: 1.5; }
+@media (max-width: 700px) {
+  .passage-story { padding: 14px; }
+  .passage-story .choices { gap: 6px; }
+  .passage-story .choice { padding: 8px; }
+  .passage-story .choice strong { font-size: 13px; }
+}
+@media (max-height: 470px) and (orientation: landscape) {
+  .widows-passage { --passage-edge: 12px; }
+}
