@@ -59,7 +59,7 @@ function renderMap() {
   app.innerHTML = header() + '<main id="chart-root"></main>';
   bindHeader();
   view = mountChart(document.querySelector('#chart-root')!, () => run, { journal: showJournal, sail: id => {
-    if (modal || matchMedia('(orientation: portrait)').matches) { renderMap(); return; }
+    if (modal || app.inert) { renderMap(); return; }
     const result = commitJump(run, id); if (!result.ok) return;
     disposeView();
     if (run.terminalOutcome) { finish(false); return; }
@@ -180,7 +180,7 @@ function showBoarding() {
   document.querySelector('#close')!.addEventListener('click', closeModal);
 }
 function pause() { if (battle && !battle.result) { battle.paused = true; accumulated = 0; updateBattleUI(); } }
-function togglePause() { if (!battle || battle.result || modal || matchMedia('(orientation: portrait)').matches) return; battle.paused = !battle.paused; accumulated = 0; updateBattleUI(); }
+function togglePause() { if (!battle || battle.result || modal || app.inert) return; battle.paused = !battle.paused; accumulated = 0; updateBattleUI(); }
 function roomClick(enemy: boolean, index: number, point?: { x: number; y: number }) {
   if (!battle || modal || battle.result) return;
   if (!battle.paused) { pause(); return; }
@@ -276,26 +276,30 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Space' && screen === 'battle' && !modal && (e.target as HTMLElement).tagName !== 'BUTTON') { e.preventDefault(); togglePause(); }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+// A tall desktop window can still be played with a mouse or trackpad.
+const phonePortrait = matchMedia('(orientation: portrait) and (max-width: 600px) and (pointer: coarse) and (hover: none)');
 let landscapeFocus: HTMLElement | null = null;
 function syncOrientation() {
-  const portrait = matchMedia('(orientation: portrait)').matches;
-  if (portrait && !app.inert) {
+  const blocked = phonePortrait.matches;
+  if (blocked && !app.inert) {
     landscapeFocus = app.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
     pause();
   }
   // The visual curtain alone cannot block focused keyboard or assistive controls.
-  app.inert = portrait;
-  if (!portrait && landscapeFocus) {
+  app.inert = blocked;
+  document.body.classList.toggle('rotate-phone', blocked);
+  if (!blocked && landscapeFocus) {
     if (landscapeFocus.isConnected) landscapeFocus.focus();
     landscapeFocus = null;
   }
 }
-window.addEventListener('resize', () => { syncOrientation(); lastLayout = ''; draw(); });
+phonePortrait.addEventListener('change', syncOrientation);
+window.addEventListener('resize', () => { lastLayout = ''; draw(); });
 const rotate = document.createElement('div'); rotate.className = 'rotate-overlay'; rotate.innerHTML = '<span>↻</span><h2>Turn the tide.</h2><p>Rotate your phone to landscape<br>to captain the Wayward.</p><small>YOUR VOYAGE IS PAUSED</small>'; document.body.appendChild(rotate);
 function frame(timestamp: number) {
   const dt = previous ? Math.min((timestamp - previous) / 1000, .25) : 0; previous = timestamp;
   if (battle && screen === 'battle') {
-    if (!battle.paused && !document.hidden && !matchMedia('(orientation: portrait)').matches) {
+    if (!battle.paused && !document.hidden && !app.inert) {
       accumulated += dt;
       while (accumulated >= .1 && !battle.result) { step(battle, .1); accumulated -= .1; }
     }

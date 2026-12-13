@@ -6,11 +6,11 @@ A fantasy pirate, FTL-style real-time-with-pause roguelite for **landscape iPhon
 
 ## Play
 
-1. Hold your phone sideways. Tap **Weigh anchor**, make your first choice, and follow the highlighted chart node.
+1. Open the game in a desktop browser, or hold your phone sideways. Choose a reachable stop on the chart and press **Sail**.
 2. Battles start paused. Tap a pirate in the roster, then a friendly room to order movement. Orders execute after **Resume**. Crew automatically extinguish fires, seal breaches, then repair room systems. They cannot restore hull in combat.
 3. Tap **Cannons** on the bottom rail, then an enemy room to target it. Cannons automatically repeat fire when charged; the gold outline marks the target. You can also directly tap an enemy room while paused.
 4. Use **− / +** to distribute six power across Cannons, Ward-witch, Sails and Bilge pumps. Free power from one system before adding it elsewhere. Each system supports 0–3 power. The rail shows power pips; the command strip shows cannon charge.
-5. Touch the battlefield while running to pause. Make your orders, then tap **Resume**; the same button toggles **Pause**. Desktop also supports Space when a button does not have focus. Switching tabs or rotating to portrait pauses combat.
+5. Click or tap the battlefield to pause, give orders, then press **Resume**. Desktop also supports Space when a button does not have focus. Switching tabs or turning a phone upright pauses combat. On desktop, resizing the window keeps your voyage running.
 6. Sink the enemy before your hull reaches zero. Battles pay gold; encounters offer repairs or morale. Complete all five stops to break the curse. Read your ship’s log, then sail again.
 
 **The crew:** Rook / Gunner reloads faster when stationed at Cannons. Nell / Mender extinguishes, seals, and repairs faster. Vesper / Witch-touched strengthens ward recharge when stationed at Ward-witch. Their roster shows morale (MRL), health (HP), and destination. Morale below 35 slows movement and work; fire can incapacitate crew. Crew recover health after a win.

@@ -154,6 +154,18 @@ it.each([[667, 145], [844, 160]])('keeps twelve CSS-pixel room buttons in the %i
   expect(boxes[6].w).toBeCloseTo((w * .425 - 28) / 3);
 });
 
+it.each([360, 390, 550, 650])('keeps crew and room controls inside a tall %i-wide desktop pane', width => {
+  const { boxes, sprites } = frame(battle(), null, width, 490);
+  for (const box of boxes) {
+    expect(box.w).toBeGreaterThanOrEqual(44);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.w).toBeLessThanOrEqual(width);
+  }
+  expect(boxes[2].x + boxes[2].w).toBeLessThan(boxes[6].x);
+  const rook = sprites.find(p => p.id === 'rook')!;
+  expect(rook.x + rook.height / 2).toBeLessThanOrEqual(boxes[1].x);
+});
+
 it('keeps flames on their burning deck and freezes their flicker on tactical pause', () => {
   const c = battle();
   c.paused = true;

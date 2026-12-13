@@ -10,10 +10,13 @@ type Context = CanvasRenderingContext2D;
 const fullCircle = Math.PI * 2;
 
 function roomBoxes(w: number, h: number): Box[] {
-  const shipW = Math.min(w * .425, 520);
+  // Three 44px room targets plus beams and hull margins must fit on each deck.
+  const shipW = clamp(w * .425, 3 * 44 + 28, 520);
   const roomW = (shipW - 28) / 3;
-  const roomH = Math.max(44, Math.min(76, (h - 82) / 2));
-  const top = h - roomH * 2 - (h < 145 ? 13 : 32);
+  // Crew scale with deck height. Limit it by room width in tall, narrow windows.
+  const roomH = clamp(Math.min((h - 82) / 2, roomW * .78), 44, 76);
+  const space = h - roomH * 2;
+  const top = space - (h < 145 ? 13 : clamp(Math.round(space / 3), 32, 100));
   return [false, true].flatMap(enemy => {
     const left = (enemy ? w - shipW - w * .025 : w * .025) + 10;
     return ROOM_NAMES.map((_, index) => ({
