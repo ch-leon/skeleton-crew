@@ -17,7 +17,13 @@ A fantasy pirate, FTL-style real-time-with-pause roguelite for **landscape iPhon
 
 **The ship:** Green ward absorbs cannon damage and recharges after five seconds without a hit. Sails increase dodge chance. Lower-deck breaches admit water; pumps drain every room. Orange flames spread and hurt crew, rooms and hull; blue water slows crew and harms systems. Send crew to damaged rooms. Room health bars show system condition. Hull, gold and morale carry between battles; hazards and room damage clear between them.
 
-A typical battle lasts **3–5 active minutes**, excluding tactical pauses. The three text encounters each offer two choices. The first battle pays 35 gold; the tougher Pale Sovereign pays 65. A voyage is session-only: refreshing starts a new run. There is no audio.
+A typical battle lasts **3–5 active minutes**, excluding tactical pauses. The three text encounters each offer two choices. The first battle pays 35 gold; the tougher Pale Sovereign pays 65. The voyage checkpoints to this device after every arrival, choice, purchase and battle.
+
+**Telling things apart:** every ship has its own silhouette, gunwale trim, sail cut and flag emblem: the round-bowed Wayward (compass-anchor), the ram-bowed Black Fin (fin), the patched Black Fin salvage rig at depth 4 (crossed hooks) and the spired Pale Sovereign (bone crown). The same emblem marks battle nodes on the chart. Every pirate wears one mark (▲ ● ◆ ■ ★ plus an initial) on their crew card and on their body in the ship cutaway, so you can find a pirate without relying on colour. Combat shows muzzle flashes, shot trails, ward shimmer or shatter, hull splinters, grapple trails, sword sparks, capture flags and floating damage/status pop-ups. Effects never cover or move a room's tap target, and fires, breaches, captures, threats and a broken ward stay drawn after the effect fades. With **Reduce motion** on, every cue is shown as a still badge instead.
+
+**Sound:** all sound is synthesized in the browser with the Web Audio API (no audio files). It starts on your first tap, as iPhone Safari requires, and goes quiet when you switch apps, lock the phone or rotate to portrait. The speaker button on the title screen and in the header mutes at once and is remembered on this device. Every sound has a visible equivalent, so muted play loses nothing.
+
+**Crew memory and mutiny:** pirates remember being left in a fire, cut down, a heavy hull beating, harsh passages and cursed gold, as well as wins, raids, healing and rescues. Memories move each pirate's loyalty and form bonds (∞, from fighting side by side) and grudges (⚔, against the captain after repeated hardship, or against a mutineer you rewarded). Open **Crew** on the chart to see loyalty, ties and recent memories. When loyalty and morale both run low, the chart warns of mutiny risk. If it boils over, the Wayward cannot sail until you answer. A lone refuser can be paid or rested (the fog advances), or you can stand firm. A showdown can be bribed, rallied or quelled by force. Rally and quell show their odds, and the outcome is fixed for that event, so reloading cannot change it. A failure can cost you the ringleader and a share of the gold.
 
 ## Develop and verify
 
@@ -34,7 +40,7 @@ npm run preview
 
 `npm run build` type-checks TypeScript and creates static files in `dist/`. Vite’s base is `/skeleton-crew/`, including production asset URLs. Serve the build over HTTP rather than opening `index.html` as a file. No environment variables are needed.
 
-Combat lives in `src/combat.ts`, independent of canvas/DOM. Vitest covers pause invariance, power limits, wards/dodge, crew movement/morale, reload/traits, flooding/pumps, spreading fire, crew damage control, enemy fire and battle outcomes. Twenty seeded first battles also check average pacing against the 180–300 second target. Rendering is in `src/render.ts`; voyage and touch controls are in `src/main.ts`. See [the short specification](docs/SPEC.md) and [validation record](docs/VALIDATION.md).
+Combat lives in `src/combat.ts`, independent of canvas/DOM. Vitest covers pause invariance, power limits, wards/dodge, crew movement/morale, reload/traits, flooding/pumps, spreading fire, crew damage control, enemy fire and battle outcomes. Twenty seeded first battles also check average pacing against the 180–300 second target. Rendering is in `src/render.ts` (ship and pirate identity in `src/identity.ts`, transient effects in `src/vfx.ts`, driven by the combat cue log in `src/cues.ts`); sound is in `src/audio.ts`; crew memory, loyalty and mutiny rules are in `src/crew-memory.ts`; voyage and touch controls are in `src/app.ts`. See [the short specification](docs/SPEC.md) and [validation record](docs/VALIDATION.md).
 
 ## GitHub Pages
 
