@@ -48,7 +48,7 @@ export function quotePurchase(run: RunState, value: unknown, itemId: string): Pu
     if (run.equipment.charms.length >= PORT.charmSlots) return { ok: false, reason: 'Charm slots full' };
   }
   if (run.gold < item.price) return { ok: false, reason: `Need ${item.price - run.gold} more gold` };
-  const effect = item.id === 'repair' ? `+${hullGain} hull (${run.player.hull} → ${run.player.hull + hullGain}/${run.player.maxHull}). Fixed price: ${item.price} gold.` : item.recruit ? `${item.recruit.name} joins as ${item.recruit.trait}. Crew ${run.player.crew.length} → ${run.player.crew.length + 1}/${PORT.capacity}.` : item.id === 'chainshot' ? 'Equip Chainshot in place of Roundshot.' : `Equip ${item.name}. Charm slots ${run.equipment.charms.length + 1}/2.`;
+  const effect = item.id === 'repair' ? `+${Math.round(hullGain * 10) / 10} hull (${Math.ceil(run.player.hull)} → ${Math.ceil(run.player.hull + hullGain)}/${run.player.maxHull}). Fixed price: ${item.price} gold.` : item.recruit ? `${item.recruit.name} joins as ${item.recruit.trait}. Crew ${run.player.crew.length} → ${run.player.crew.length + 1}/${PORT.capacity}.` : item.id === 'chainshot' ? 'Equip Chainshot in place of Roundshot.' : `Equip ${item.name}. Charm slots ${run.equipment.charms.length + 1}/2.`;
   return { ok: true, item, price: item.price, effect, hullGain };
 }
 export function purchase(run: RunState, value: unknown, itemId: string): CommandResult {

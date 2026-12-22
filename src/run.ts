@@ -15,7 +15,13 @@ export const encounters: Record<EncounterId, { title: string; text: string; choi
   ] },
 };
 export function createRun(seed: number): RunState {
-  return { seed, player: makeShip(), gold: 25, equipment: { weapon: 'roundshot', charms: [] }, chart: generateChart(seed), currentNode: START, activeVisit: null, clearedNodeIds: [START], journal: [], terminalOutcome: null, terminalReason: '', fogFront: FOG.initialFront, fogContacts: 0, screen: 'map', arrival: 0, pendingTransition: false };
+  return { seed, player: makeShip(), gold: 25, equipment: { weapon: 'roundshot', charms: [] }, chart: generateChart(seed), currentNode: START, activeVisit: null, clearedNodeIds: [START], journal: [], terminalOutcome: null, terminalReason: '', fogFront: FOG.initialFront, fogContacts: 0, screen: 'map', arrival: 0, pendingTransition: false, tutorial: { aim: false, hook: false } };
+}
+/** Stable per-visit battle seed (FNV-1a of the run seed and visit ID). */
+export function visitSeed(seed: number, visitId: string): number {
+  let hash = (0x811c9dc5 ^ seed) >>> 0;
+  for (const char of visitId) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
+  return hash >>> 0;
 }
 export function endRun(run: RunState, outcome: 'win' | 'lose', reason: string) {
   run.terminalOutcome = outcome; run.terminalReason = reason; run.screen = 'end'; run.pendingTransition = false;
@@ -35,7 +41,8 @@ export function commitJump(run: RunState, nodeId: string) {
   const preview = previewJump(run, nodeId);
   if (!preview.ok) return preview;
   run.pendingTransition = true;
-  run.activeVisit = { id: `${run.seed}:${++run.arrival}:${nodeId}`, nodeId };
+  const visitId = `${run.seed}:${++run.arrival}:${nodeId}`, kind = nodeAt(run.chart, nodeId)!.kind;
+  run.activeVisit = { id: visitId, nodeId, ...(kind === 'battle' || kind === 'boss' ? { battleSeed: visitSeed(run.seed, visitId) } : {}) };
   run.currentNode = nodeId; run.fogFront = preview.nextFront; run.fogContacts = preview.contacts;
   run.player.hull = Math.max(0, run.player.hull - preview.damage);
   run.journal.push(`Sailed to ${nodeAt(run.chart, nodeId)!.name}. Fog +${preview.jumpCost}, front ${preview.nextFront}.${preview.damage ? ' Ghost armada contact: −30 hull.' : ''}`);
