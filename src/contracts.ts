@@ -6,13 +6,16 @@ import type { Chart } from './chart';
 export interface Equipment { weapon: 'roundshot' | 'chainshot'; charms: string[] }
 export type CommandMode = 'inspect' | 'move' | 'aim' | 'board' | 'retreat';
 export type Screen = 'map' | 'encounter' | 'battle' | 'port' | 'end';
-export interface Visit { id: string; nodeId: string; stock?: unknown }
+/** `battleSeed` is fixed at arrival so a reloaded battle reproduces the same opening (#21). */
+export interface Visit { id: string; nodeId: string; stock?: unknown; battleSeed?: number }
+/** Teaching tips already acknowledged or skipped on this voyage (#14). */
+export interface TutorialState { aim: boolean; hook: boolean }
 export interface RunState {
   seed: number; player: Ship; gold: number; equipment: Equipment; chart: Chart;
   currentNode: string; activeVisit: Visit | null; clearedNodeIds: string[];
   journal: string[]; terminalOutcome: 'win' | 'lose' | null; terminalReason: string;
   fogFront: number; fogContacts: number; screen: Screen; arrival: number;
-  pendingTransition: boolean;
+  pendingTransition: boolean; tutorial: TutorialState;
 }
 export interface MountedView { dispose(): void }
 export type CommandResult = { ok: true } | { ok: false; reason: string };

@@ -1,5 +1,7 @@
 import { occupants, allCrew } from './boarding';
 import { type Combat, type Ship, ROOM_NAMES, type Pirate } from './combat';
+import { playerThreats, threatBadge } from './threats';
+export interface DrawOptions { reducedMotion?: boolean }
 export interface Box { x: number; y: number; w: number; h: number; enemy: boolean; index: number }
 export const colors = ['#e9bb70', '#8fe6bd', '#82bbcf', '#cf9ce0', '#eaa89b'];
 export function skull(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, color = '#c9d5c8') {
@@ -17,18 +19,36 @@ function pirate(ctx: CanvasRenderingContext2D, p: Pirate, index: number, x: numb
   if (p.faction === 'enemy') { ctx.beginPath(); ctx.moveTo(8, -5); ctx.lineTo(13, 0); ctx.lineTo(8, 5); ctx.lineTo(3, 0); ctx.fill(); } else { ctx.fillRect(8, -4, 5, 5); }
   ctx.fillStyle = '#a4bab4'; ctx.fillRect(-4, 11, 3, 4); ctx.fillRect(2, 11, 3, 4); ctx.restore();
 }
-export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: number | string | null, aim: boolean, time: number): Box[] {
+/** Room rectangles in CSS pixels; the DOM hit targets use exactly these boxes. */
+export function layoutRooms(w: number, h: number): Box[] {
+  const boxes: Box[] = [], shipW = Math.min(w * .425, 520), roomW = (shipW - 28) / 3;
+  const roomH = Math.max(44, Math.min(76, (h - 82) / 2));
+  const top = h - roomH * 2 - (h < 145 ? 13 : 32);
+  for (const enemy of [false, true]) {
+    const sx = enemy ? w - shipW - w * .025 : w * .025;
+    for (let i = 0; i < 6; i++) boxes.push({ x: sx + 10 + (i % 3) * (roomW + 3), y: top + Math.floor(i / 3) * (roomH + 3), w: roomW, h: roomH, enemy, index: i });
+  }
+  return boxes;
+}
+export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: number | string | null, aim: boolean, time: number, options: DrawOptions = {}): Box[] {
   const selectedPirate = typeof selected === 'string' ? allCrew(c).find(p => p.id === selected) : selected === null ? undefined : c.player.crew[selected];
   const rect = canvas.getBoundingClientRect(), w = rect.width, h = rect.height;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
-  const ctx = canvas.getContext('2d')!; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  let context: CanvasRenderingContext2D | null = null;
+  try { context = canvas.getContext('2d'); } catch { context = null; }
+  if (!context || typeof context.setTransform !== 'function') return layoutRooms(w, h);
+  const ctx = context;
+  // Reduced motion: still frame for waves and flames; projectiles land without an arc.
+  if (options.reducedMotion) time = 0;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const sky = ctx.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#0b2029'); sky.addColorStop(.7, '#102f36'); sky.addColorStop(1, '#071c26'); ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
   // Sparse stars, moon and banks of sea mist, drawn without downloaded assets.
   for (let i = 0; i < 47; i++) { const x = (i * 137.3 + 29) % w, y = (i * 61.1 + 8) % (h * .48); ctx.fillStyle = `rgba(187,220,208,${.1 + i % 4 * .05})`; ctx.fillRect(x, y, 1, 1); }
   ctx.fillStyle = '#bdd7bf'; ctx.shadowColor = '#9ad2b3'; ctx.shadowBlur = 25; ctx.beginPath(); ctx.arc(w * .52, h * .15, Math.min(23, h * .07), 0, 7); ctx.fill(); ctx.shadowBlur = 0;
   ctx.fillStyle = '#0c252d'; ctx.beginPath(); ctx.arc(w * .535, h * .13, Math.min(22, h * .067), 0, 7); ctx.fill();
-  const boxes: Box[] = [], shipW = Math.min(w * .425, 520), roomW = (shipW - 28) / 3;
+  const layout = layoutRooms(w, h);
+  const boxes: Box[] = [], shipW = Math.min(w * .425, 520);
   const roomH = Math.max(44, Math.min(76, (h - 82) / 2));
   const top = h - roomH * 2 - (h < 145 ? 13 : 32);
   // Distant rocks and water.
@@ -58,8 +78,8 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
     ctx.fillStyle = enemy ? '#19332f' : '#302f27'; ctx.strokeStyle = enemy ? '#497665' : '#7f6a48'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(sx, top - 4); ctx.lineTo(sx + shipW, top - 4); ctx.lineTo(sx + shipW - 14, top + roomH * 2 + 6); ctx.quadraticCurveTo(sx + shipW * .5, top + roomH * 2 + 40, sx + 18, top + roomH * 2 + 9); ctx.closePath(); ctx.fill(); ctx.stroke();
     for (let i = 0; i < 6; i++) {
-      const x = sx + 10 + (i % 3) * (roomW + 3), y = top + Math.floor(i / 3) * (roomH + 3), rw = roomW, rh = roomH;
-      const r = s.rooms[i]; boxes.push({ x, y, w: rw, h: rh, enemy, index: i });
+      const box = layout.find(b => b.enemy === enemy && b.index === i)!, { x, y } = box, rw = box.w, rh = box.h;
+      const r = s.rooms[i]; boxes.push(box);
       const targeted = enemy && c.target === i;
       ctx.fillStyle = enemy ? '#142e2e' : '#172e33'; ctx.fillRect(x, y, rw, rh);
       // Wood beams.
@@ -80,8 +100,9 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
         ctx.fillStyle = '#e9bb70'; ctx.font = '11px ui-monospace, monospace'; ctx.fillText(capture.captured ? 'CAPTURED' : 'Capturing…', x + 5, y + 28);
       }
       const crew = occupants(c, enemy ? 'enemy' : 'player', i);
-      crew.slice(0, 2).forEach((p, ci) => pirate(ctx, p, Math.max(0, c.player.crew.indexOf(p)), x + rw * (ci + 1) / (Math.min(crew.length, 2) + 1), y + rh * .58, selectedPirate?.id === p.id));
-      if (crew.length > 2) { ctx.fillStyle = '#d5dfcd'; ctx.font = 'bold 12px monospace'; ctx.fillText(`${crew.length} crew · roster`, x + 5, y + rh - 12); }
+      const shown = crew.length > 3 ? 2 : crew.length;
+      crew.slice(0, shown).forEach((p, ci) => pirate(ctx, p, Math.max(0, c.player.crew.indexOf(p)), x + rw * (ci + 1) / (shown + 1), y + rh * .58, selectedPirate?.id === p.id));
+      if (crew.length > 3) { ctx.fillStyle = '#d5dfcd'; ctx.font = 'bold 11px monospace'; ctx.fillText(`+${crew.length - shown} more · tap again`, x + 5, y + rh - 10, rw - 8); }
       if (r.breach > .01) { ctx.fillStyle = '#93cfe0'; ctx.font = 'bold 16px serif'; ctx.fillText('≋', x + rw - 19, y + 29); }
       if (targeted) { ctx.strokeStyle = '#e7ad68'; ctx.beginPath(); ctx.arc(x + rw - 12, y + 12, 5, 0, 7); ctx.stroke(); }
     }
@@ -89,6 +110,23 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
     if (s.ward > .1) { ctx.strokeStyle = `rgba(127,224,177,${.12 + s.ward / 35})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(sx + shipW / 2, top + roomH, shipW * .51, roomH * 1.22, 0, Math.PI, Math.PI * 2); ctx.stroke(); }
   }
   ship(c.player, false); ship(c.enemy, true);
+  // Boarding threats stay readable on the canvas itself: the threatened room is
+  // outlined and labelled, and an attached hook draws its line before arrival.
+  for (const t of playerThreats(c)) {
+    const b = boxes.find(x => !x.enemy && x.index === t.room)!;
+    ctx.save(); ctx.strokeStyle = '#ff8a73'; ctx.lineWidth = 3; ctx.setLineDash(t.kind === 'hook' || t.kind === 'crossing' ? [6, 4] : []);
+    ctx.strokeRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h - 3); ctx.setLineDash([]);
+    const label = threatBadge(t); ctx.font = 'bold 10px ui-monospace, monospace';
+    const tw = Math.min(b.w - 6, ctx.measureText(label).width + 8);
+    ctx.fillStyle = '#3a1414e6'; ctx.fillRect(b.x + 3, b.y + b.h - 19, tw, 14);
+    ctx.fillStyle = '#ffd2c4'; ctx.textAlign = 'left'; ctx.fillText(label, b.x + 7, b.y + b.h - 8, b.w - 12);
+    ctx.restore();
+  }
+  for (const p of c.enemy.crew) {
+    const t = p.transit; if (t?.phase !== 'attachment' || t.destinationShip !== 'player') continue;
+    const from = boxes.find(b => b.enemy && b.index === t.originRoom)!, to = boxes.find(b => !b.enemy && b.index === t.destinationRoom)!;
+    ctx.save(); ctx.strokeStyle = '#ff8a73'; ctx.setLineDash([4, 4]); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(from.x + from.w / 2, from.y + 8); ctx.lineTo(to.x + to.w / 2, to.y + 8); ctx.stroke(); ctx.restore();
+  }
   for (const p of allCrew(c)) {
     const t = p.transit; if (t?.phase !== 'crossing') continue;
     const from = boxes.find(b => b.enemy === (t.originShip === 'enemy') && b.index === t.originRoom)!;
@@ -101,7 +139,7 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
   for (const e of c.effects) {
     const target = boxes.find(b => b.enemy === !e.fromEnemy && b.index === e.room)!;
     const source = boxes.find(b => b.enemy === e.fromEnemy && b.index === 0)!;
-    const progress = Math.min(1, (1.1 - e.life) * 5);
+    const progress = options.reducedMotion ? 1 : Math.min(1, (1.1 - e.life) * 5);
     const x = source.x + source.w / 2 + (target.x + target.w / 2 - source.x - source.w / 2) * progress;
     const y = source.y + source.h / 2 + (target.y + target.h / 2 - source.y - source.h / 2) * progress - Math.sin(progress * Math.PI) * 25;
     ctx.fillStyle = e.kind === 'ward' ? '#a0ffd0' : '#f5c27f'; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 13; ctx.beginPath(); ctx.arc(x, y, progress < 1 ? 4 : e.life * 14, 0, 7); ctx.fill(); ctx.shadowBlur = 0;

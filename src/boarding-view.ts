@@ -1,7 +1,7 @@
 import { ROOM_NAMES, type Combat } from './combat';
 import { allCrew, type CommandMode, type ShipId } from './boarding';
 import './boarding.css';
-export interface BoardingViewState { combat: Combat; selectedId: string | null; mode: CommandMode }
+export interface BoardingViewState { combat: Combat; selectedId: string | null; mode: CommandMode; prompt?: { primary: { text: string }; secondary: string } }
 export interface BoardingCommands { selectCrew: (id: string) => void; setMode: (mode: CommandMode) => void; retreat: (id: string) => void; cancel: (id: string) => void }
 export function locationLabel(p: ReturnType<typeof allCrew>[number]): string {
   if (p.transit) return `${p.transit.phase === 'crossing' ? 'Transit' : p.shipId === p.faction ? 'Home' : 'Abroad'} · ${p.transit.retreat ? 'Retreat' : 'Board'}: ${p.transit.phase} → ${p.transit.destinationShip} ${ROOM_NAMES[p.transit.destinationRoom]}${p.transit.remaining ? ` (${p.transit.remaining.toFixed(1)}s)` : ''}`;
@@ -17,7 +17,7 @@ export function mountBoarding(root: HTMLElement, read: () => BoardingViewState, 
   const roster = document.createElement('div'); roster.className = 'boarding-roster';
   const status = document.createElement('p'); status.setAttribute('role', 'status');
   const actions = document.createElement('div'); actions.className = 'boarding-actions';
-  const enemies = document.createElement('div'); enemies.className = 'boarding-roster';
+  const enemies = document.createElement('div'); enemies.className = 'boarding-roster enemy-roster'; enemies.setAttribute('aria-label', 'Enemy crew (information only)');
   const actionButtons = ['board', 'retreat', 'cancel'].map(action => {
     const b = document.createElement('button'); b.type = 'button'; b.dataset.action = action;
     b.textContent = action === 'board' ? 'Board → choose enemy room' : action === 'retreat' ? 'Retreat to home Cargo' : 'Cancel pending order';
@@ -33,20 +33,23 @@ export function mountBoarding(root: HTMLElement, read: () => BoardingViewState, 
       let card = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.dataset.crew === p.id);
       if (!card) { card = document.createElement('button'); card.type = 'button'; card.dataset.crew = p.id; }
       card.setAttribute('aria-pressed', String(p.id === selectedId));
-      const text = `${enemy ? '◆ Enemy ' : '● '}${p.name} · ${Math.ceil(p.health)} HP · ${locationLabel(p)}`;
+      // Expanded crew view: name, trait, vitals and the real location/order.
+      const text = `${enemy ? '◆ Enemy ' : '● '}${p.name}${enemy ? '' : ` · ${p.trait}`} · ${Math.ceil(p.health)} HP${enemy ? '' : ` · ${Math.round(p.morale)} morale`} · ${p.health <= 0 ? 'Incapacitated' : locationLabel(p)}`;
       if (card.textContent !== text) card.textContent = text;
-      card.disabled = finished;
+      card.disabled = finished || enemy;
+      if (enemy) card.setAttribute('aria-disabled', 'true');
       if (container.children[index] !== card) container.insertBefore(card, container.children[index] ?? null);
     });
   }
   function render() {
     if (disposed) return;
-    const { combat: c, selectedId, mode } = read();
+    const { combat: c, selectedId, mode, prompt } = read();
     renderRoster(roster, c.player.crew, selectedId, !!c.result, false);
     renderRoster(enemies, c.enemy.crew, selectedId, !!c.result, true);
     const p = c.player.crew.find(p => p.id === selectedId);
     const cooldown = c.boarding.hooks.player.cooldown;
-    const text = `${mode} · ${cooldown > 0 ? `Hook cooling down (${Math.ceil(cooldown)}s)` : 'Hook ready'}${p?.health === 0 ? ' · Crew incapacitated' : ''}`;
+    const hook = cooldown > 0 ? `Hook cooling down (${Math.ceil(cooldown)}s)` : 'Hook ready';
+    const text = prompt ? `${prompt.primary.text}${prompt.secondary ? ` ${prompt.secondary}` : ''} · ${hook}` : `${mode} · ${hook}${p?.health === 0 ? ' · Crew incapacitated' : ''}`;
     if (status.textContent !== text) status.textContent = text;
     for (const b of actionButtons) {
       b.hidden = !p || (b.dataset.action === 'board' ? p.shipId !== 'player' : b.dataset.action === 'retreat' ? p.shipId === 'player' : !p.transit);
