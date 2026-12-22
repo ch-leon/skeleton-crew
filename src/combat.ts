@@ -14,8 +14,18 @@ export interface Combat { boarding: BoardingState; modifiers: CombatModifiers; p
 export interface Effect { fromEnemy: boolean; room: number; kind: 'hit' | 'ward' | 'dodge'; life: number }
 export const clamp = (n: number, min = 0, max = 1) => Math.max(min, Math.min(max, n));
 export function seeded(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+/** Stable home stations for the original crew; recruits start in Quarters. */
+export const HOME_STATIONS: Readonly<Record<string, number>> = { rook: 0, nell: 3, vesper: 1 };
+export const RECRUIT_STATION = 5;
+export function homeStation(p: Pick<Pirate, 'id'>): number { return HOME_STATIONS[p.id] ?? RECRUIT_STATION; }
+export const DEFAULT_POWER: Readonly<Record<System, number>> = { cannons: 2, ward: 2, sails: 1, pumps: 1 };
+export function legalPower(power: unknown): power is Record<System, number> {
+  if (!power || typeof power !== 'object') return false;
+  const values = SYSTEMS.map(s => (power as Record<string, unknown>)[s]);
+  return values.every(v => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 3) && (values as number[]).reduce((a, b) => a + b, 0) <= 6;
+}
 export function makeShip(hull = 180, withCrew = true): Ship {
-  return { hull, maxHull: hull, ward: 12, charge: 0, hitAgo: 9, power: { cannons: 2, ward: 2, sails: 1, pumps: 1 }, rooms: Array.from({ length: 6 }, () => ({ health: 100, fire: 0, water: 0, breach: 0 })), crew: withCrew ? [
+  return { hull, maxHull: hull, ward: 12, charge: 0, hitAgo: 9, power: { ...DEFAULT_POWER }, rooms: Array.from({ length: 6 }, () => ({ health: 100, fire: 0, water: 0, breach: 0 })), crew: withCrew ? [
     { id: 'rook', faction: 'player', shipId: 'player', transit: null, name: 'Rook', trait: 'Gunner', room: 0, destination: 0, travel: 0, morale: 75, health: 100 },
     { id: 'nell', faction: 'player', shipId: 'player', transit: null, name: 'Nell', trait: 'Mender', room: 3, destination: 3, travel: 0, morale: 75, health: 100 },
     { id: 'vesper', faction: 'player', shipId: 'player', transit: null, name: 'Vesper', trait: 'Witch-touched', room: 1, destination: 1, travel: 0, morale: 75, health: 100 },
@@ -26,7 +36,10 @@ export function createCombat(player: Ship, ghost = false, rng = Math.random, mod
   enemy.crew = Array.from({ length: ghost ? BOARDING.bossDefenders : BOARDING.defenders }, (_, i) => ({ id: `enemy-${i}`, faction: 'enemy', shipId: 'enemy', transit: null, name: ['Brine', 'Keel', 'Wraith'][i], trait: 'None', room: i === 0 ? 4 : i - 1, destination: i === 0 ? 4 : i - 1, travel: 0, morale: BOARDING.defenderMorale, health: BOARDING.defenderHealth }));
   enemy.power = { cannons: 2, ward: 1, sails: ghost ? 1 : 0, pumps: 1 };
   player.rooms = makeShip().rooms; player.ward = modifiers.wardCapacity; player.charge = 0; player.hitAgo = 9;
-  for (const p of player.crew) { p.travel = 0; p.destination = p.room; p.shipId = 'player'; p.faction = 'player'; p.transit = null; }
+  // Each battle opens with every owned pirate back at its home station (#13). The
+  // end-of-battle rescue still lands everyone in Cargo hold; this runs once, on entry.
+  for (const p of player.crew) { p.room = p.destination = homeStation(p); p.travel = 0; p.shipId = 'player'; p.faction = 'player'; p.transit = null; }
+  if (!legalPower(player.power)) player.power = { ...DEFAULT_POWER };
   return { boarding: createBoarding(), modifiers: { ...modifiers, weapon: { ...modifiers.weapon } }, player, enemy, paused: true, elapsed: 0, target: 0, ghost, result: null, events: ['All hands to stations. Choose a target, then resume.'], effects: [], rng, spreadClock: 0 };
 }
 export function allocate(ship: Ship, system: System, delta: number): boolean {
