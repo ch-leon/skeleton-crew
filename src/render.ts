@@ -1,11 +1,22 @@
-import { BOARDING, allCrew } from './boarding';
+import { drawEmblem, SHIPS, type MarkShape, type ShipIdentity, type ShipIdentityId } from './identity';
+import { popupMotion, progress, shakeOffset, type Burst, type Popup, type VfxState } from './vfx';
+
+import { BOARDING, allCrew, occupants, type ShipId } from './boarding';
 import { drawFlameArt, drawSeaArt, drawShipArt } from './battle-art';
 import { clamp, ROOM_NAMES, type Combat, type Effect, type Pirate, type Room } from './combat';
 import { crewColor, drawCrew } from './render-crew';
 import { playerThreats, threatBadge } from './threats';
 
 export { colors } from './render-crew';
-export interface DrawOptions { reducedMotion?: boolean }
+export interface DrawOptions {
+  reducedMotion?: boolean;
+  /** Ship identities; default Wayward against the Black Fin (or the Pale Sovereign in a ghost battle). */
+  identities?: { player: ShipIdentityId; enemy: ShipIdentityId };
+  /** Each owned pirate's mark, shared with the crew cards. */
+  marks?: ReadonlyMap<string, MarkShape>;
+  /** Transient effects; persistent cues are drawn from the combat state regardless. */
+  vfx?: VfxState;
+}
 interface CrewTarget { id: string; x: number; y: number }
 export interface Box { x: number; y: number; w: number; h: number; enemy: boolean; index: number; crewTargets: CrewTarget[] }
 type Context = CanvasRenderingContext2D;
@@ -57,21 +68,120 @@ function fallbackSea(ctx: Context, w: number, h: number, waterline: number, time
   }
 }
 
-function fallbackShip(ctx: Context, boxes: Box[], ghost: boolean) {
-  const first = boxes[0], last = boxes[5];
-  const left = first.x - 10, right = last.x + last.w + 12, top = first.y, floor = last.y + last.h;
-  const mid = (left + right) / 2;
-  ctx.strokeStyle = first.enemy ? '#52726c' : '#92794f'; ctx.lineWidth = 2;
-  ctx.fillStyle = first.enemy ? '#233638' : '#3c3429';
-  ctx.beginPath(); ctx.moveTo(left - 4, top - 4); ctx.lineTo(right + 4, top - 4);
-  ctx.lineTo(right - 14, floor + 6); ctx.quadraticCurveTo(mid, floor + 32, left + 15, floor + 6); ctx.closePath(); ctx.fill(); ctx.stroke();
-  if (top > 72) {
-    const mastTop = Math.max(20, top - first.h * 1.2);
-    ctx.beginPath(); ctx.moveTo(left + 12, top - 4); ctx.lineTo(mid, mastTop); ctx.lineTo(right - 12, top - 4); ctx.stroke();
-    ctx.fillStyle = first.enemy ? '#244b45' : '#52605a';
-    ctx.fillRect(mid - first.w * .52, mastTop + 7, first.w * 1.04, (top - mastTop) * .62);
-    skull(ctx, mid, mastTop + (top - mastTop) * .38, (top - mastTop) * .25, ghost ? '#a6eddb' : '#b1b5a0');
+export const bowDirection = (enemy: boolean) => (enemy ? -1 : 1);
+
+/** Hull silhouette: each identity has its own bow, keel and stern, readable without colour. */
+function hull(ctx: CanvasRenderingContext2D, id: ShipIdentity, sx: number, shipW: number, top: number, roomH: number, enemy: boolean) {
+  const dir = bowDirection(enemy), bow = enemy ? sx : sx + shipW, stern = enemy ? sx + shipW : sx;
+  const deck = top - 4, keel = top + roomH * 2 + 6, mid = sx + shipW / 2;
+  ctx.fillStyle = id.palette.hull; ctx.strokeStyle = id.palette.edge; ctx.lineWidth = 2;
+  ctx.beginPath();
+  switch (id.hull) {
+    case 'round':
+      ctx.moveTo(stern, deck); ctx.lineTo(bow, deck);
+      ctx.quadraticCurveTo(bow + dir * 18, top + roomH * .7, bow - dir * 14, keel);
+      ctx.quadraticCurveTo(mid, keel + 36, stern + dir * 18, keel + 3); ctx.lineTo(stern - dir * 4, deck + 6); break;
+    case 'ram':
+      ctx.moveTo(stern, deck); ctx.lineTo(bow, deck); ctx.lineTo(bow + dir * 5, top + roomH);
+      ctx.lineTo(bow + dir * 28, top + roomH * 1.32); ctx.lineTo(bow, top + roomH * 1.58);
+      ctx.lineTo(bow - dir * 12, keel); ctx.quadraticCurveTo(mid, keel + 26, stern + dir * 10, keel); ctx.lineTo(stern - dir * 8, deck - 6); break;
+    case 'boxy':
+      ctx.moveTo(stern - dir * 5, deck - 3); ctx.lineTo(bow + dir * 9, deck - 3); ctx.lineTo(bow + dir * 9, keel - 4);
+      ctx.lineTo(bow - dir * 6, keel + 12); ctx.lineTo(stern + dir * 6, keel + 12); ctx.lineTo(stern - dir * 5, keel - 2); break;
+    case 'spire':
+      ctx.moveTo(stern - dir * 6, deck - Math.min(30, Math.max(8, top - 10))); ctx.quadraticCurveTo(stern + dir * 4, deck - 4, stern + dir * 14, deck);
+      ctx.lineTo(bow, deck); ctx.quadraticCurveTo(bow + dir * 24, top + roomH * .2, bow + dir * 6, top + roomH * 1.2);
+      ctx.quadraticCurveTo(bow - dir * 2, keel, bow - dir * 20, keel + 4); ctx.quadraticCurveTo(mid, keel + 44, stern + dir * 12, keel + 6); ctx.lineTo(stern - dir * 2, deck + 8); break;
   }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  // Hull features outside the room grid: bowsprit, ram, patches, ribs.
+  ctx.lineWidth = 2; ctx.strokeStyle = id.palette.edge;
+  if (id.hull === 'round') { ctx.beginPath(); ctx.moveTo(bow, deck + 2); ctx.lineTo(bow + dir * 32, deck - 14); ctx.stroke(); }
+  if (id.hull === 'ram') { ctx.fillStyle = '#9fb3a9'; ctx.beginPath(); ctx.moveTo(bow + dir * 14, top + roomH * 1.2); ctx.lineTo(bow + dir * 30, top + roomH * 1.32); ctx.lineTo(bow + dir * 14, top + roomH * 1.44); ctx.closePath(); ctx.fill(); }
+  if (id.hull === 'boxy') {
+    ctx.fillStyle = '#4a4434'; ctx.strokeStyle = '#8a7a56'; ctx.lineWidth = 1;
+    for (const [fx, fy] of [[.18, 3], [.47, 6], [.73, 2]] as const) { const px = sx + shipW * fx; ctx.fillRect(px, keel - 4 + fy, 16, 8); ctx.strokeRect(px + .5, keel - 3.5 + fy, 15, 7); }
+  }
+  if (id.hull === 'spire') {
+    ctx.strokeStyle = '#d9e5e6'; ctx.lineWidth = 1.5;
+    for (let i = 1; i < 8; i++) { const rx = sx + shipW * i / 8; ctx.beginPath(); ctx.moveTo(rx - 4, keel - 2); ctx.quadraticCurveTo(rx, keel + 10, rx + 4, keel - 2); ctx.stroke(); }
+    skull(ctx, bow + dir * 12, top + roomH * .35, 13, '#e3ecec');
+  }
+}
+/** Gunwale trim along the deck line; small enough to sit under the ship's name. */
+function trim(ctx: CanvasRenderingContext2D, id: ShipIdentity, sx: number, shipW: number, top: number) {
+  const y = top - 4; ctx.save(); ctx.strokeStyle = id.palette.edge; ctx.fillStyle = id.palette.edge; ctx.lineWidth = 1.5;
+  for (let x = sx + 6; x < sx + shipW - 6; x += id.trim === 'teeth' ? 9 : id.trim === 'bone' ? 11 : 7) {
+    ctx.beginPath();
+    if (id.trim === 'rope') { ctx.moveTo(x, y + 2); ctx.lineTo(x + 4, y - 2); ctx.stroke(); }
+    else if (id.trim === 'teeth') { ctx.moveTo(x, y); ctx.lineTo(x + 3, y - 5); ctx.lineTo(x + 6, y); ctx.fill(); }
+    else if (id.trim === 'rivets') { ctx.arc(x + 2, y, 1.4, 0, 7); ctx.fill(); }
+    else { ctx.strokeStyle = '#d9e5e6'; ctx.moveTo(x, y); ctx.lineTo(x, y - 4); ctx.stroke(); ctx.beginPath(); ctx.fillStyle = '#d9e5e6'; ctx.arc(x, y - 4.5, 1.6, 0, 7); ctx.fill(); }
+  }
+  ctx.restore();
+}
+/** Masts, sails and flag (only where the battlefield is tall enough). */
+function rigging(ctx: CanvasRenderingContext2D, id: ShipIdentity, sx: number, shipW: number, top: number, h: number, enemy: boolean, ghostly: boolean) {
+  const mastTop = Math.max(22, top - h * .4), dir = bowDirection(enemy);
+  const xs = id.masts === 1 ? [.52] : id.masts === 2 ? [.34, .68] : [.24, .5, .76];
+  ctx.save(); if (ghostly) ctx.globalAlpha = .82;
+  ctx.lineWidth = 1; ctx.strokeStyle = '#405956';
+  ctx.beginPath(); ctx.moveTo(sx + 12, top); ctx.lineTo(sx + shipW * xs[Math.floor(xs.length / 2)], mastTop + 4); ctx.lineTo(sx + shipW - 14, top); ctx.stroke();
+  xs.forEach((fx, i) => {
+    const mx = sx + shipW * (enemy ? 1 - fx : fx), mt = mastTop + (i === Math.floor(xs.length / 2) ? 0 : 14), span = shipW * (id.masts === 1 ? .24 : id.masts === 2 ? .16 : .11);
+    ctx.strokeStyle = id.palette.edge; ctx.lineWidth = id.masts === 3 ? 3 : 4; ctx.beginPath(); ctx.moveTo(mx, top); ctx.lineTo(mx, mt); ctx.stroke();
+    ctx.fillStyle = id.palette.sail; ctx.beginPath();
+    if (id.sail === 'square') {
+      ctx.moveTo(mx - span, mt + 18); ctx.quadraticCurveTo(mx, mt + 29, mx + span, mt + 18); ctx.lineTo(mx + span * .85, top - 28); ctx.quadraticCurveTo(mx, top - 15, mx - span * .95, top - 28); ctx.closePath();
+    } else if (id.sail === 'fin') {
+      ctx.moveTo(mx, mt + 6); ctx.quadraticCurveTo(mx + dir * span * 1.4, mt + (top - mt) * .45, mx + dir * span * 1.1, top - 18); ctx.lineTo(mx, top - 18); ctx.closePath();
+    } else if (id.sail === 'patched') {
+      ctx.rect(mx - span, mt + 14, span * 2, top - mt - 38);
+    } else {
+      ctx.moveTo(mx - span, mt + 16); ctx.lineTo(mx + span, mt + 16);
+      const bottom = top - 26; ctx.lineTo(mx + span, bottom);
+      for (let k = 6; k >= 0; k--) ctx.lineTo(mx - span + span * 2 * k / 6, bottom - (k % 2 ? 9 : 0));
+      ctx.closePath();
+    }
+    ctx.fill();
+    if (id.sail === 'patched') { ctx.fillStyle = '#5a5240'; ctx.fillRect(mx - span * .6, mt + 22, span * .5, 10); ctx.fillRect(mx + span * .2, mt + 40, span * .55, 9); }
+  });
+  // Flag with the emblem at the main masthead.
+  const main = sx + shipW * (enemy ? 1 - xs[Math.floor(xs.length / 2)] : xs[Math.floor(xs.length / 2)]);
+  ctx.fillStyle = id.palette.flag; ctx.beginPath(); ctx.moveTo(main, mastTop); ctx.lineTo(main + dir * 34, mastTop + 3); ctx.lineTo(main + dir * 30, mastTop + 11); ctx.lineTo(main + dir * 34, mastTop + 20); ctx.lineTo(main, mastTop + 20); ctx.closePath(); ctx.fill();
+  drawEmblem(ctx, id.emblem, main + dir * 15, mastTop + 10, 14, '#0b1e25', id.palette.flag);
+  drawEmblem(ctx, id.emblem, sx + shipW * (enemy ? 1 - xs[0] : xs[0]), (mastTop + top) / 2 + 4, Math.min(40, (top - mastTop) * .3), id.palette.flag, id.palette.sail);
+  if (id.hull === 'boxy' && top - mastTop > 40) {
+    // Salvage crane: a boom off the stern with a hanging hook.
+    const base = enemy ? sx + shipW - 18 : sx + 18, tip = base + dir * shipW * .22;
+    ctx.strokeStyle = id.palette.edge; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(base, top - 4); ctx.lineTo(tip, mastTop + 24); ctx.stroke();
+    ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(tip, mastTop + 24); ctx.lineTo(tip, mastTop + 44); ctx.arc(tip - 3, mastTop + 44, 3, 0, Math.PI); ctx.stroke();
+  }
+  ctx.restore();
+}
+function hexagon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, dashed = false) {
+  ctx.beginPath(); for (let i = 0; i <= 6; i++) { const a = Math.PI / 6 + i * Math.PI / 3; i ? ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r) : ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+  if (dashed) ctx.setLineDash([3, 4]); ctx.stroke(); ctx.setLineDash([]);
+}
+function grapple(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, color: string) {
+  ctx.save(); ctx.translate(x, y); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(0, s * .5);
+  ctx.moveTo(-s * .8, 0); ctx.quadraticCurveTo(-s * .8, s, 0, s * .5); ctx.quadraticCurveTo(s * .8, s, s * .8, 0); ctx.stroke(); ctx.restore();
+}
+function crossedSwords(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, color: string) {
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x - s, y + s); ctx.lineTo(x + s, y - s); ctx.moveTo(x + s, y + s); ctx.lineTo(x - s, y - s);
+  ctx.moveTo(x - s * .9, y + s * .3); ctx.lineTo(x - s * .3, y + s * .9); ctx.moveTo(x + s * .9, y + s * .3); ctx.lineTo(x + s * .3, y + s * .9); ctx.stroke(); ctx.restore();
+}
+const POPUP_STYLE: Record<Popup['tone'], { bg: string; fg: string; edge: string }> = {
+  damage: { bg: '#3a1414ee', fg: '#ffd2c4', edge: '#ff8a73' },
+  danger: { bg: '#3a1414ee', fg: '#ffe0b0', edge: '#ffb35c' },
+  ward: { bg: '#0f3329ee', fg: '#c9ffe6', edge: '#7fe0b1' },
+  good: { bg: '#123020ee', fg: '#d5f5c8', edge: '#9be08a' },
+  info: { bg: '#10262cee', fg: '#e5e6d2', edge: '#83a596' },
+};
+
+function fallbackRooms(ctx: Context, boxes: Box[]) {
   for (const b of boxes) {
     ctx.fillStyle = b.enemy ? '#152d30' : '#1c3033'; ctx.fillRect(b.x, b.y, b.w, b.h);
     ctx.strokeStyle = '#45504a'; ctx.lineWidth = 1; ctx.strokeRect(b.x + .5, b.y + .5, b.w - 1, b.h - 1);
@@ -129,7 +239,7 @@ function lettering(ctx: Context, value: string, x: number, y: number, color: str
   ctx.strokeText(value, x, y, maxWidth); ctx.fillText(value, x, y, maxWidth);
 }
 
-function shipStatus(ctx: Context, c: Combat, boxes: Box[], compact: boolean) {
+function shipStatus(ctx: Context, c: Combat, boxes: Box[], compact: boolean, id: ShipIdentity) {
   const b = boxes[0], last = boxes[2], right = last.x + last.w;
   const ship = b.enemy ? c.enemy : c.player;
   const ghost = b.enemy && c.ghost;
@@ -138,11 +248,15 @@ function shipStatus(ctx: Context, c: Combat, boxes: Box[], compact: boolean) {
     ctx.strokeStyle = ghost ? '#bcffe7' : '#8ccfb6'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.ellipse((b.x + right) / 2, b.y + b.h * .76, (right - b.x) * .54, b.h * 1.06, 0, Math.PI, fullCircle);
     ctx.stroke(); ctx.restore();
+  } else {
+    ctx.save(); ctx.strokeStyle = '#ffb35c88'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 9]);
+    ctx.beginPath(); ctx.ellipse((b.x + right) / 2, b.y + b.h, (right - b.x) * .54, b.h * 1.22, 0, Math.PI, fullCircle);
+    ctx.stroke(); ctx.restore();
   }
-  const name = b.enemy ? (ghost ? 'THE PALE SOVEREIGN' : 'THE BLACK FIN') : 'THE WAYWARD • YOUR SHIP';
+  const x = b.x, y = Math.max(10, b.y - Math.min(30, b.h * .63));
+  drawEmblem(ctx, id.emblem, x + 6, y - 3, compact ? 11 : 14, id.palette.label);
   ctx.textAlign = 'left'; ctx.font = compact ? 'bold 9px ui-monospace, monospace' : 'bold 11px ui-monospace, monospace';
-  lettering(ctx, name, b.x + (b.enemy ? 5 : -6), Math.max(9, b.y - Math.min(30, b.h * .63)),
-    b.enemy ? (ghost ? '#cbffe3' : '#a2e2be') : '#eac181');
+  lettering(ctx, id.label, x + 16, y, id.palette.label, right - x - 16);
 }
 
 function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefined, aim: boolean, hidden: number, compact: boolean) {
@@ -173,6 +287,10 @@ function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefine
   if (r.breach > .01) {
     ctx.font = 'bold 14px serif'; lettering(ctx, '≋', right - 10, b.y + 25, '#9ee2e8');
   }
+  const here = occupants(c, ship, b.index).filter(p => p.health > 0);
+  if (here.some(p => p.faction === 'player') && here.some(p => p.faction === 'enemy')) {
+    crossedSwords(ctx, right - 6, b.y + 20, 5, '#ffe0b0');
+  }
   const barWidth = b.w - 8;
   ctx.fillStyle = '#10232a'; ctx.fillRect(b.x + 3, floor - 4, barWidth + 2, 3);
   ctx.fillStyle = r.health < 40 ? '#ec9c68' : '#82ad96';
@@ -181,15 +299,19 @@ function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefine
     const color = '#ffcc76';
     ctx.fillStyle = color; ctx.fillRect(b.x + 4, floor - 7, barWidth * clamp(capture.progress / BOARDING.capture), 2);
     ctx.font = 'bold 9px ui-monospace, monospace';
-    lettering(ctx, capture.captured ? 'CAPTURED' : 'Capturing…', b.x + 5, floor - 10, color);
+    lettering(ctx, capture.captured ? '⚑ CAPTURED' : '⚑ Capturing…', b.x + 5, b.y + 23, color, b.w - 10);
   }
 }
 
-function drawShot(ctx: Context, effect: Effect, boxes: Box[], reduced: boolean) {
+function muzzle(source: Box) {
+  return { x: source.x + source.w * (source.enemy ? .07 : .50), y: source.y + source.h * .58 };
+}
+
+function drawShot(ctx: Context, effect: Effect, boxes: Box[], reduced: boolean, hasVfx: boolean) {
   const source = boxes[effect.fromEnemy ? 6 : 0];
   const target = boxes[(effect.fromEnemy ? 0 : 6) + effect.room];
   const direction = effect.fromEnemy ? -1 : 1;
-  const startX = source.x + source.w * (effect.fromEnemy ? .07 : .50), startY = source.y + source.h * .58;
+  const { x: startX, y: startY } = muzzle(source);
   const endX = target.x + target.w / 2, endY = target.y + target.h * .56;
   const age = reduced ? .6 : Math.max(0, 1.1 - effect.life), progress = clamp(age / .48);
   const point = (t: number) => ({
@@ -197,7 +319,7 @@ function drawShot(ctx: Context, effect: Effect, boxes: Box[], reduced: boolean) 
     y: startY + (endY - startY) * t - Math.sin(t * Math.PI) * Math.min(30, source.h * .55),
   });
   ctx.save();
-  if (age < .34) {
+  if (!hasVfx && age < .34) {
     ctx.save(); ctx.translate(Math.round(startX), Math.round(startY)); ctx.scale(direction, 1);
     const size = age < .21 ? 1 : .7; ctx.scale(size, size);
     ctx.fillStyle = '#ef772e'; ctx.fillRect(-1, -4, 13, 9); ctx.fillRect(7, -7, 4, 15);
@@ -211,7 +333,7 @@ function drawShot(ctx: Context, effect: Effect, boxes: Box[], reduced: boolean) 
     ctx.strokeStyle = '#fabb68'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(p.x, p.y); ctx.stroke();
     ctx.fillStyle = '#0d1c20'; ctx.fillRect(Math.round(p.x) - 3, Math.round(p.y) - 3, 7, 7);
     ctx.fillStyle = '#f8d5a0'; ctx.fillRect(Math.round(p.x) - 2, Math.round(p.y) - 2, 3, 2);
-  } else {
+  } else if (!hasVfx || effect.kind === 'dodge') {
     const warded = effect.kind === 'ward';
     const color = warded ? '#aeffd4' : effect.kind === 'dodge' ? '#c5e1d9' : '#ffc077';
     ctx.fillStyle = color;
@@ -230,15 +352,6 @@ function drawShot(ctx: Context, effect: Effect, boxes: Box[], reduced: boolean) 
 }
 
 function drawThreats(ctx: Context, c: Combat, boxes: Box[]) {
-  for (const p of c.enemy.crew) {
-    const t = p.transit;
-    if (t?.phase !== 'attachment' || t.destinationShip !== 'player') continue;
-    const from = boxes[6 + t.originRoom], to = boxes[t.destinationRoom];
-    ctx.save();
-    ctx.strokeStyle = '#ff8a73'; ctx.setLineDash([4, 4]); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(from.x + from.w / 2, from.y + 8);
-    ctx.lineTo(to.x + to.w / 2, to.y + 8); ctx.stroke(); ctx.restore();
-  }
   const warned = new Set<number>();
   for (const threat of playerThreats(c)) {
     if (warned.has(threat.room)) continue;
@@ -277,18 +390,118 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
     : selected === null ? undefined : c.player.crew[selected];
 
   if (!drawSeaArt(ctx, w, h, waterline)) fallbackSea(ctx, w, h, waterline, clock);
+  const reduced = !!options.reducedMotion, vfx = options.vfx;
+  const ids = options.identities ?? { player: 'wayward', enemy: c.ghost ? 'pale-sovereign' : 'black-fin' };
+  const box = (ship: ShipId, room: number) => boxes[(ship === 'enemy' ? 6 : 0) + room];
   for (const rooms of ships) {
-    const enemy = rooms[0].enemy, ghost = enemy && c.ghost;
-    if (!drawShipArt(ctx, rooms, enemy, ghost)) fallbackShip(ctx, rooms, ghost);
+    const first = rooms[0], enemy = first.enemy, side = enemy ? 'enemy' : 'player';
+    const id = SHIPS[ids[side]], ghost = id.id === 'pale-sovereign';
+    const sx = first.x - 10, shipW = first.w * 3 + 28, top = first.y;
+    const jolt = vfx ? shakeOffset(vfx, side, c.elapsed, reduced) : { x: 0, y: 0 };
+    // Animate only the silhouette behind the cutaway. The interior and controls stay aligned.
+    ctx.save(); ctx.translate(jolt.x, jolt.y);
+    if (top > 72) rigging(ctx, id, sx, shipW, top, h, enemy, ghost);
+    hull(ctx, id, sx, shipW, top, first.h, enemy);
+    ctx.restore();
+    if (!drawShipArt(ctx, rooms, enemy, ghost)) fallbackRooms(ctx, rooms);
+    trim(ctx, id, sx, shipW, top);
   }
   for (const b of boxes) {
     const ship = b.enemy ? 'enemy' : 'player';
     drawHazards(ctx, b, c[ship].rooms[b.index], c.boarding.capture[ship][b.index].captured, clock);
   }
-  const hidden = drawCrew(ctx, c, boxes, selectedPirate, clock);
-  for (const effect of c.effects) drawShot(ctx, effect, boxes, !!options.reducedMotion);
-  for (const rooms of ships) shipStatus(ctx, c, rooms, w < 750);
+  const hidden = drawCrew(ctx, c, boxes, selectedPirate, clock, options.marks, reduced);
+  for (const effect of c.effects) drawShot(ctx, effect, boxes, reduced, !!vfx);
+  for (const rooms of ships) shipStatus(ctx, c, rooms, w < 750, SHIPS[ids[rooms[0].enemy ? 'enemy' : 'player']]);
   for (const [i, box] of boxes.entries()) roomStatus(ctx, c, box, selectedPirate, aim, hidden[i], w < 750);
+  // Grappling hooks: a dashed line while attaching, with the grapple travelling along it.
+  for (const p of allCrew(c)) {
+    const t = p.transit; if (t?.phase !== 'attachment' || t.retreat) continue;
+    const from = box(t.originShip, t.originRoom), to = box(t.destinationShip, t.destinationRoom);
+    const color = p.faction === 'enemy' ? '#ff8a73' : '#e9bb70';
+    const fx = from.x + from.w / 2, fy = from.y + 8, tx = to.x + to.w / 2, ty = to.y + 8;
+    ctx.save(); ctx.strokeStyle = color; ctx.setLineDash([4, 4]); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(fx, fy); ctx.quadraticCurveTo((fx + tx) / 2, Math.min(fy, ty) - 26, tx, ty); ctx.stroke(); ctx.restore();
+    const k = reduced ? 1 : 1 - t.remaining / BOARDING.attach, q = 1 - k;
+    const gx = q * q * fx + 2 * q * k * (fx + tx) / 2 + k * k * tx, gy = q * q * fy + 2 * q * k * (Math.min(fy, ty) - 26) + k * k * ty;
+    grapple(ctx, gx, gy - 2, 6, color);
+  }
+  if (vfx) drawEffects(ctx, vfx, box, c.elapsed, reduced, h < 145);
   drawThreats(ctx, c, boxes);
   return boxes;
+}
+
+function drawEffects(ctx: CanvasRenderingContext2D, vfx: VfxState, box: (ship: ShipId, room: number) => Box, now: number, reduced: boolean, small: boolean) {
+  for (const b of vfx.bursts) drawBurst(ctx, b, box(b.ship, b.room), progress(b.born, b.life, now), reduced);
+  // Pop-ups on top, stacked per room so simultaneous events stay legible.
+  const stacks = new Map<string, number>();
+  for (const p of [...vfx.popups].sort((a, b) => a.seq - b.seq)) {
+    const key = `${p.ship}:${p.room}`, stack = stacks.get(key) ?? 0; stacks.set(key, stack + 1);
+    const b = box(p.ship, p.room), m = popupMotion(p, now, reduced, stack), style = POPUP_STYLE[p.tone];
+    if (m.alpha <= 0) continue;
+    ctx.save(); ctx.globalAlpha = m.alpha;
+    ctx.font = `bold ${small ? 10 : 12}px ui-monospace, monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = Math.min(b.w + 20, ctx.measureText(p.text).width + 10), th = small ? 14 : 17;
+    const x = b.x + b.w / 2, y = b.y + b.h * .38 + m.dy;
+    ctx.fillStyle = style.bg; ctx.strokeStyle = style.edge; ctx.lineWidth = 1;
+    ctx.fillRect(x - tw / 2, y - th / 2, tw, th); ctx.strokeRect(x - tw / 2 + .5, y - th / 2 + .5, tw - 1, th - 1);
+    ctx.fillStyle = style.fg; ctx.fillText(p.text, x, y + .5, b.w + 14);
+    ctx.restore();
+  }
+}
+function drawBurst(ctx: CanvasRenderingContext2D, b: Burst, box: Box, k: number, reduced: boolean) {
+  const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+  ctx.save();
+  switch (b.kind) {
+    case 'muzzle': {
+      const { x, y } = muzzle(box), r = reduced ? 9 : 6 + 14 * Math.sin(Math.min(1, k * 1.4) * Math.PI);
+      ctx.globalAlpha = reduced ? 1 : 1 - k * .7; ctx.fillStyle = '#ffe3a1'; ctx.beginPath();
+      for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6, rr = i % 2 ? r * .45 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+      ctx.closePath(); ctx.fill();
+      if (!reduced) { ctx.fillStyle = 'rgba(190,200,190,.35)'; ctx.beginPath(); ctx.arc(x + (box.enemy ? -1 : 1) * k * 18, y - k * 10, 5 + k * 9, 0, 7); ctx.fill(); }
+      break;
+    }
+    case 'splinter': {
+      ctx.strokeStyle = '#d9b27c'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      if (reduced) { ctx.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, r = i % 2 ? 5 : 11; ctx.lineTo(box.x + 14 + Math.cos(a) * r, box.y + box.h - 16 + Math.sin(a) * r); } ctx.closePath(); ctx.stroke(); break; }
+      ctx.globalAlpha = 1 - k;
+      for (let i = 0; i < 9; i++) { const a = i * 2.4 + b.seq, d = 6 + k * 30; ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * d, cy + Math.sin(a) * d + k * k * 14); ctx.lineTo(cx + Math.cos(a) * (d + 6), cy + Math.sin(a) * (d + 6) + k * k * 14); ctx.stroke(); }
+      ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = Math.max(0, .6 - k * 2); ctx.lineWidth = 3; ctx.strokeRect(box.x + 1.5, box.y + 1.5, box.w - 3, box.h - 3);
+      break;
+    }
+    case 'shimmer': {
+      ctx.strokeStyle = '#9ff5cf'; ctx.lineWidth = 2;
+      if (reduced) { hexagon(ctx, cx, cy, Math.min(box.w, box.h) * .42); break; }
+      ctx.globalAlpha = 1 - k; hexagon(ctx, cx, cy, 8 + k * Math.min(box.w, box.h) * .5); ctx.globalAlpha = (1 - k) * .5; hexagon(ctx, cx, cy, 4 + k * Math.min(box.w, box.h) * .3);
+      break;
+    }
+    case 'shatter': {
+      ctx.strokeStyle = '#ffb35c'; ctx.fillStyle = '#c9ffe6'; ctx.lineWidth = 1.5;
+      if (reduced) { hexagon(ctx, cx, cy, Math.min(box.w, box.h) * .42, true); break; }
+      ctx.globalAlpha = 1 - k;
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4 + .3, d = 10 + k * 40, x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d + k * k * 18;
+        ctx.save(); ctx.translate(x, y); ctx.rotate(k * 6 + i); ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(4, 3); ctx.lineTo(-4, 3); ctx.closePath(); ctx.fill(); ctx.restore();
+      }
+      break;
+    }
+    case 'spark': {
+      if (reduced) break; // The persistent crossed swords carry the meaning.
+      ctx.strokeStyle = '#fff2c2'; ctx.lineWidth = 1.5; ctx.globalAlpha = 1 - k;
+      for (let i = 0; i < 7; i++) { const a = i * .9 + b.seq, d = 3 + k * 16; ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * d, cy - 6 + Math.sin(a) * d); ctx.lineTo(cx + Math.cos(a) * (d + 4), cy - 6 + Math.sin(a) * (d + 4)); ctx.stroke(); }
+      break;
+    }
+    case 'grapple': {
+      ctx.globalAlpha = reduced ? 1 : 1 - k * .6; grapple(ctx, cx, box.y + 12, 7, '#ff8a73');
+      if (!reduced) { ctx.strokeStyle = '#ff8a73'; ctx.globalAlpha = 1 - k; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, box.y + 12, 6 + k * 16, 0, 7); ctx.stroke(); }
+      break;
+    }
+    case 'capture': {
+      const y = box.y + 8 - (reduced ? 0 : (1 - k) * 8);
+      ctx.strokeStyle = '#e9bb70'; ctx.fillStyle = '#e9bb70'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(box.x + box.w - 22, y + 22); ctx.lineTo(box.x + box.w - 22, y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(box.x + box.w - 22, y); ctx.lineTo(box.x + box.w - 9, y + 4); ctx.lineTo(box.x + box.w - 22, y + 9); ctx.closePath(); ctx.fill();
+      break;
+    }
+  }
+  ctx.restore();
 }

@@ -1,0 +1,100 @@
+/* Wave 2 (#31, #32, mutiny): identity marks, sound toggle, crew memory and mutiny UI.
+   Every cue here is carried by a shape, glyph or text first; colour only reinforces it.
+   Effects never take pointer events, and every control keeps a 44x44 CSS px target. */
+
+/* ---- effects never intercept taps: the canvas is decoration beneath the room buttons ---- */
+#battle-canvas,.pause-banner{pointer-events:none}
+.room-hit{z-index:1}
+
+/* ---- sound toggle (#32) ---- */
+.mute-button{display:inline-grid;place-items:center;padding:0;flex-shrink:0}
+[data-mute] svg{display:block;flex-shrink:0}
+[data-mute] .cross{display:none}
+[data-mute][aria-pressed="true"] .waves{display:none}
+[data-mute][aria-pressed="true"] .cross{display:inline}
+.mute-button[aria-pressed="true"]{border-style:dashed;color:#e9c68b}
+.start-mute{justify-content:flex-start!important;gap:10px}
+.start-mute[aria-pressed="true"]{border-style:dashed}
+
+/* ---- ship identity (#31) ---- */
+.status-label{display:inline-flex;align-items:center;gap:4px}
+.status-label .emblem{flex-shrink:0}
+.ward-label.broken{color:#ffb35c;font-weight:700;letter-spacing:.3px}
+.chart-r2 .node-emblem{display:inline-flex;vertical-align:-3px;margin-right:2px}
+.chart-r2 .node-emblem svg{display:block}
+.chart-r2 .enemy-preview{display:inline-flex;align-items:center;gap:4px;font:12px var(--mono);color:#d9c492}
+.chart-r2 .enemy-preview svg{flex-shrink:0}
+
+/* ---- pirate marks on crew cards: the same shape and initial as on the ship ---- */
+.crew-card{border-left:3px solid var(--crew-color,#e3b474)}
+.crew-card .crew-mark{position:absolute;bottom:-4px;right:-5px;z-index:1;display:grid;color:var(--crew-color,#e3b474)}
+.crew-card .crew-mark svg{display:block;width:18px;height:18px}
+.crew-card.selected{box-shadow:inset 0 3px 0 #f4e3b5}
+.crew-card.selected .crew-name::before{content:'▸ ';color:#f4e3b5}
+.crew-card.down .crew-mark{opacity:.6}
+
+/* ---- chart: crew button and persistent mutiny risk ---- */
+.chart-r2 .strip-actions{display:flex;gap:8px;flex-shrink:0}
+.chart-r2 .status-strip button[data-crew-roster]{background:#203e3e;color:#d7e0c7;border:1px solid #769b87;padding:0 12px}
+.mutiny-risk{display:inline-block;margin-top:3px;font:600 12px var(--mono);padding:2px 6px;border:1px solid #d9c492;color:#f0dba5;background:#2a2a1a}
+.mutiny-risk[data-level="mutinous"]{border:2px solid #ff8a73;color:#ffd2c4;background:#3a1414;animation:risk-pulse 1.6s ease-in-out infinite}
+@keyframes risk-pulse{50%{box-shadow:0 0 0 3px #ff8a7333}}
+
+/* ---- mutiny dialog ---- */
+.mutiny-eyebrow{color:#ff9e86}
+.mutiny-modal .modal{border:2px solid #b86a5a}
+.mutiny-crew{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 14px}
+.mutiny-crew li{display:flex;align-items:center;gap:6px;font-size:14px;color:#f3d9cf}
+.mutiny-crew svg{color:#ed9180}
+.mutiny-crew small{font:10px var(--mono);color:#c3b39a}
+.mutiny-modal .choices{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+
+/* ---- crew inspector: loyalty, ties and memories ---- */
+.crew-risk-summary{font:12px var(--mono);margin:0 0 10px;color:#a9dfb8}
+.crew-risk-summary[data-level="uneasy"]{color:#f0dba5}
+.crew-risk-summary[data-level="mutinous"]{color:#ffd2c4;font-weight:700}
+.crew-inspector{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}
+.crew-entry{border:1px solid #45615c;padding:8px 10px;background:#13302f}
+.crew-entry[data-risk="uneasy"]{border-style:dashed;border-color:#d9c492}
+.crew-entry[data-risk="mutinous"]{border:2px solid #ff8a73}
+.crew-entry-head{display:flex;align-items:center;gap:8px}
+.crew-entry-head svg{color:#e3b474;flex-shrink:0}
+.crew-entry-head>span:nth-child(2){flex:1;min-width:0;display:flex;flex-direction:column}
+.crew-entry-head small{font:10px var(--mono);color:#91aa9d}
+.crew-entry-name{font-weight:normal;font-size:16px}
+.risk-tag{font:600 10px var(--mono);padding:2px 5px;border:1px solid #83a596;white-space:nowrap}
+.risk-tag[data-level="uneasy"]{border-style:dashed;color:#f0dba5}
+.risk-tag[data-level="mutinous"]{border:2px solid #ff8a73;color:#ffd2c4}
+.crew-entry-stats{display:flex;flex-wrap:wrap;gap:4px 12px;font:11px var(--mono);color:#c7caaa;margin:6px 0 4px;align-items:center}
+.loyalty-track{display:inline-block;vertical-align:middle;width:48px;height:4px;background:#29423b;margin-left:4px}
+.loyalty-track i{display:block;height:100%;background:#c4c68e}
+.ties{display:flex;flex-wrap:wrap;gap:4px}
+.tie{font:11px var(--mono);padding:2px 6px;border:1px solid #9be08a;color:#d5f5c8}
+.tie[data-kind="grudge"]{border:1px dashed #ff8a73;color:#ffd2c4}
+.tie.none{border-color:#45615c;color:#91aa9d}
+.tie small{color:inherit;opacity:.8}
+.memories{margin:6px 0 0;padding-left:0;list-style:none;font-size:12px;line-height:1.4;color:#afc0b3}
+
+/* ---- compact landscape phones: 844x390, 667x375, 667x320 ---- */
+@media(max-width:720px) and (orientation:landscape){.voyage{display:none}}
+@media(max-height:470px) and (orientation:landscape){
+.mutiny-risk{font-size:11px;margin-top:2px}
+.chart-r2 .strip-actions{gap:6px}
+.crew-inspector{grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px}
+.crew-entry{padding:5px 8px}
+.crew-entry-name{font-size:14px}
+.memories{font-size:11px}
+.mutiny-crew li{font-size:13px}
+.mutiny-modal .choices{margin-top:10px}
+.header-right{gap:8px}
+.start-mute{min-height:44px}
+}
+@media(max-height:374px) and (orientation:landscape){
+.chart-r2 .status-strip{align-items:flex-start}
+.mutiny-risk{font-size:10px;padding:1px 4px}
+.memories li:nth-child(n+3){display:none}
+.crew-entry-stats{margin:3px 0 2px}
+}
+
+/* ---- reduced motion: static equivalents (the canvas draws its own static cues) ---- */
+@media(prefers-reduced-motion:reduce){.mutiny-risk[data-level="mutinous"]{animation:none;box-shadow:0 0 0 2px #ff8a7355}}

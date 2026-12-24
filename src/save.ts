@@ -7,6 +7,11 @@
  * the visit's stable battle seed, so a reload rebuilds the same paused opening.
  * The live combat object (functions, RNG closures, frame timers) is never saved.
  * Terminal outcomes retire the save.
+ *
+ * Wave 2 adds crew memories (loyalty, marks, remembered events) and mutiny
+ * state as optional, additive fields within version 1: a checkpoint written
+ * before they existed still loads, with every pirate at default loyalty and
+ * no mutiny pending. A checkpoint that carries them must carry valid ones.
  */
 import { generateChart, nodeAt, START, type Chart } from './chart';
 import { legalPower, makeShip, SYSTEMS, type Pirate, type System, type Trait } from './combat';
@@ -14,6 +19,8 @@ import type { RunState, Screen, TutorialState } from './contracts';
 import { CHARMS, WEAPONS, type CharmId, type WeaponId } from './equipment';
 import { createPortStock, isPortStock, type ItemId } from './port';
 import { createRun, visitSeed } from './run';
+import { CAPTAIN, completeRecords, createMutinyState, ensureRecords, MEMORY_KINDS, MEMORY_LIMIT, type CrewMemory, type MemoryKind, type MutinyState } from './crew-memory';
+import { MARK_SHAPES, type MarkShape } from './identity';
 
 export const SAVE_KEY = 'skeleton-crew.voyage';
 export const SAVE_VERSION = 1;
@@ -28,6 +35,9 @@ export interface SaveData {
   ship: { hull: number; maxHull: number; power: Record<System, number>; crew: SavedPirate[] };
   equipment: { weapon: WeaponId; charms: CharmId[] };
   tutorial: TutorialState;
+  /** Optional for checkpoints written before crew memory existed; always written now. */
+  memory?: CrewMemory;
+  mutiny?: MutinyState;
 }
 export interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 export type LoadResult =
@@ -48,10 +58,12 @@ export function snapshotRun(run: RunState): SaveData | null {
     version: SAVE_VERSION, seed: run.seed, chart: structuredClone(run.chart), currentNode: run.currentNode,
     clearedNodeIds: [...run.clearedNodeIds], arrival: run.arrival, screen: run.screen,
     visit: visit ? { id: visit.id, nodeId: visit.nodeId, ...(visit.battleSeed !== undefined ? { battleSeed: visit.battleSeed } : {}), ...(stock ? { sold: [...stock.sold] } : {}) } : null,
-    gold: run.gold, fogFront: run.fogFront, fogContacts: run.fogContacts, journal: [...run.journal],
+    gold: run.gold, fogFront: run.fogFront, fogContacts: run.fogContacts, journal: run.journal.slice(-SAVE_LIMITS.journal),
     ship: { hull: run.player.hull, maxHull: run.player.maxHull, power: { ...run.player.power }, crew: run.player.crew.map(p => ({ id: p.id, name: p.name, trait: p.trait, health: p.health, morale: p.morale, room: p.room })) },
     equipment: { weapon: run.equipment.weapon, charms: [...run.equipment.charms] as CharmId[] },
     tutorial: { aim: !!run.tutorial?.aim, hook: !!run.tutorial?.hook },
+    memory: { crew: completeRecords(run).map(r => ({ id: r.id, loyalty: r.loyalty, mark: r.mark, memories: r.memories.slice(-MEMORY_LIMIT).map(m => ({ kind: m.kind, arrival: m.arrival, ...(m.with ? { with: m.with } : {}) })) })) },
+    mutiny: { pending: run.mutiny.pending ? { ...run.mutiny.pending, mutineers: [...run.mutiny.pending.mutineers] } : null, lastArrival: run.mutiny.lastArrival, quietUntil: run.mutiny.quietUntil, count: run.mutiny.count },
   };
 }
 
@@ -110,13 +122,44 @@ export function validateSave(value: unknown): SaveData | string {
   if (!unique(ship.crew.map(p => (p as SavedPirate).id))) return 'duplicate pirate';
   if (!isObject(v.equipment) || !(typeof v.equipment.weapon === 'string' && Object.hasOwn(WEAPONS, v.equipment.weapon)) || !Array.isArray(v.equipment.charms) || v.equipment.charms.length > 2 || !v.equipment.charms.every(c => typeof c === 'string' && Object.hasOwn(CHARMS, c)) || !unique(v.equipment.charms)) return 'bad equipment';
   if (!isObject(v.tutorial) || typeof v.tutorial.aim !== 'boolean' || typeof v.tutorial.hook !== 'boolean') return 'bad tutorial flags';
+  const crewIds = (ship.crew as SavedPirate[]).map(p => p.id);
+  const memory = v.memory === undefined ? undefined : validateMemory(v.memory, crewIds, v.arrival);
+  if (typeof memory === 'string') return memory;
+  const mutiny = v.mutiny === undefined ? undefined : validateMutiny(v.mutiny, crewIds, v.seed, v.arrival, screen);
+  if (typeof mutiny === 'string') return mutiny;
   return {
     version: SAVE_VERSION, seed: v.seed, chart, currentNode: v.currentNode, clearedNodeIds: [...cleared], arrival: v.arrival, screen, visit,
     gold: v.gold, fogFront: v.fogFront, fogContacts: v.fogContacts, journal: [...v.journal] as string[],
     ship: { hull: ship.hull, maxHull: ship.maxHull, power: { ...(ship.power as Record<System, number>) }, crew: (ship.crew as SavedPirate[]).map(p => ({ id: p.id, name: p.name, trait: p.trait, health: p.health, morale: p.morale, room: p.room })) },
     equipment: { weapon: v.equipment.weapon as WeaponId, charms: [...v.equipment.charms] as CharmId[] },
     tutorial: { aim: v.tutorial.aim, hook: v.tutorial.hook },
+    ...(memory ? { memory } : {}), ...(mutiny ? { mutiny } : {}),
   };
+}
+const PIRATE_ID = /^[\w:.-]+$/;
+function validateMemory(value: unknown, crewIds: string[], arrival: number): CrewMemory | string {
+  if (!isObject(value) || !Array.isArray(value.crew) || value.crew.length > SAVE_LIMITS.crew) return 'bad crew memory';
+  const crew: CrewMemory['crew'] = [];
+  for (const r of value.crew) {
+    if (!isObject(r) || typeof r.id !== 'string' || !crewIds.includes(r.id) || !isNum(r.loyalty, 0, 100) || !MARK_SHAPES.includes(r.mark as MarkShape) || !Array.isArray(r.memories) || r.memories.length > MEMORY_LIMIT) return 'bad crew memory';
+    const memories: CrewMemory['crew'][number]['memories'] = [];
+    for (const m of r.memories) {
+      if (!isObject(m) || !MEMORY_KINDS.includes(m.kind as MemoryKind) || !isInt(m.arrival, 0, arrival)) return 'bad crew memory';
+      if (m.with !== undefined && !(m.with === CAPTAIN || (isText(m.with, SAVE_LIMITS.idLength) && PIRATE_ID.test(m.with)))) return 'bad crew memory';
+      memories.push({ kind: m.kind as MemoryKind, arrival: m.arrival, ...(m.with !== undefined ? { with: m.with as string } : {}) });
+    }
+    crew.push({ id: r.id, loyalty: r.loyalty, mark: r.mark as MarkShape, memories });
+  }
+  if (!unique(crew.map(r => r.id)) || !unique(crew.map(r => r.mark))) return 'bad crew memory';
+  return { crew };
+}
+function validateMutiny(value: unknown, crewIds: string[], seed: number, arrival: number, screen: SavedScreen): MutinyState | string {
+  if (!isObject(value) || !isInt(value.lastArrival, 0, arrival) || !isInt(value.quietUntil, 0, arrival + 8) || !isInt(value.count, 0, 64)) return 'bad mutiny state';
+  if (value.pending === null) return { pending: null, lastArrival: value.lastArrival, quietUntil: value.quietUntil, count: value.count };
+  const e = value.pending;
+  if (!isObject(e) || screen !== 'map' || e.id !== `${seed}:${arrival}:mutiny` || e.arrival !== arrival || value.lastArrival !== arrival || !['refusal', 'showdown'].includes(e.kind as string)) return 'bad mutiny event';
+  if (typeof e.ringleader !== 'string' || !crewIds.includes(e.ringleader) || !Array.isArray(e.mutineers) || !e.mutineers.length || !e.mutineers.every(id => typeof id === 'string' && crewIds.includes(id)) || !unique(e.mutineers) || !e.mutineers.includes(e.ringleader)) return 'bad mutiny event';
+  return { pending: { id: e.id as string, arrival, kind: e.kind as 'refusal' | 'showdown', ringleader: e.ringleader, mutineers: [...e.mutineers] as string[] }, lastArrival: value.lastArrival, quietUntil: value.quietUntil, count: value.count };
 }
 
 /** Rebuilds the canonical run: one ship object, one active stock object, regenerated chart. */
@@ -130,6 +173,10 @@ export function hydrateRun(data: SaveData): RunState {
   ship.hull = data.ship.hull; ship.power = { ...data.ship.power };
   ship.crew = data.ship.crew.map((p): Pirate => ({ id: p.id, faction: 'player', shipId: 'player', transit: null, name: p.name, trait: p.trait, room: p.room, destination: p.room, travel: 0, morale: p.morale, health: p.health }));
   run.player = ship;
+  // Older checkpoints carry no memories: every pirate starts at default loyalty, nothing pending.
+  run.memory = data.memory ? { crew: data.memory.crew.map(r => ({ ...r, memories: r.memories.map(m => ({ ...m })) })) } : { crew: [] };
+  run.mutiny = data.mutiny ? { ...data.mutiny, pending: data.mutiny.pending ? { ...data.mutiny.pending, mutineers: [...data.mutiny.pending.mutineers] } : null } : createMutinyState();
+  ensureRecords(run);
   if (data.visit) {
     run.activeVisit = { id: data.visit.id, nodeId: data.visit.nodeId };
     if (data.visit.battleSeed !== undefined) run.activeVisit.battleSeed = data.visit.battleSeed;
@@ -198,7 +245,7 @@ export function describeSave(data: SaveData): { where: string; detail: string; b
   const node = nodeAt(data.chart, data.currentNode)!;
   const crew = data.ship.crew.length;
   return {
-    where: `${SCREEN_LABEL[data.screen]} · ${node.name}`,
+    where: `${data.mutiny?.pending ? 'Facing a mutiny' : SCREEN_LABEL[data.screen]} · ${node.name}`,
     detail: `Depth ${node.depth} of 6 · Hull ${Math.ceil(data.ship.hull)}/${data.ship.maxHull} · ${data.gold} gold · ${crew} crew`,
     battle: data.screen === 'battle',
   };

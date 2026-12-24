@@ -39,6 +39,7 @@ export function portraitUrl(pirate: Pirate): string | undefined {
 }
 
 function loaded(url: string) {
+  if (typeof Image === 'undefined') return undefined;
   let image = images.get(url);
   if (!image) {
     image = new Image();

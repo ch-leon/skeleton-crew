@@ -1,5 +1,6 @@
 import { BOARDING, allCrew, createBoarding, occupants, engaged, stationary, stepBoarding, melee, updateCapture, finalizeBoarding, shipId, type Faction, type ShipId, type Transit, type BoardingState } from './boarding';
 export { queueBoard, queueRetreat, moveCrewById, stepBoarding, finalizeBoarding, occupants } from './boarding';
+import { beginCues, emitCue, sweepCues } from './cues';
 export type System = 'cannons' | 'ward' | 'sails' | 'pumps';
 export type Trait = 'Gunner' | 'Mender' | 'Witch-touched' | 'None';
 export const SYSTEMS: System[] = ['cannons', 'ward', 'sails', 'pumps'];
@@ -40,7 +41,9 @@ export function createCombat(player: Ship, ghost = false, rng = Math.random, mod
   // end-of-battle rescue still lands everyone in Cargo hold; this runs once, on entry.
   for (const p of player.crew) { p.room = p.destination = homeStation(p); p.travel = 0; p.shipId = 'player'; p.faction = 'player'; p.transit = null; }
   if (!legalPower(player.power)) player.power = { ...DEFAULT_POWER };
-  return { boarding: createBoarding(), modifiers: { ...modifiers, weapon: { ...modifiers.weapon } }, player, enemy, paused: true, elapsed: 0, target: 0, ghost, result: null, events: ['All hands to stations. Choose a target, then resume.'], effects: [], rng, spreadClock: 0 };
+  const c: Combat = { boarding: createBoarding(), modifiers: { ...modifiers, weapon: { ...modifiers.weapon } }, player, enemy, paused: true, elapsed: 0, target: 0, ghost, result: null, events: ['All hands to stations. Choose a target, then resume.'], effects: [], rng, spreadClock: 0 };
+  beginCues(c);
+  return c;
 }
 export function allocate(ship: Ship, system: System, delta: number): boolean {
   const next = ship.power[system] + delta;
@@ -60,10 +63,16 @@ function output(c: Combat, ship: Ship, room: number) { return c.boarding.capture
 function traitBoost(c: Combat, ship: Ship, trait: Trait, room: number, fighting: Set<Pirate>) { const id = shipId(c, ship); return occupants(c, id, room).some(p => p.faction === id && p.trait === trait && stationary(p) && p.health > 0 && !fighting.has(p)) ? (trait === 'Gunner' ? 1.25 : 1.5) : 1; }
 export function impact(c: Combat, defender: Ship, roomIndex: number, damage: number, fromEnemy: boolean, roomMultiplier = 2) {
   let kind: Effect['kind'] = 'hit';
-  if (c.rng() < defender.power.sails * .05 * output(c, defender, 2)) { kind = 'dodge'; }
+  const ship = shipId(c, defender), attacker = ship === 'player' ? 'enemy' : 'player';
+  emitCue(c, { kind: 'cannon', ship: attacker, room: roomIndex });
+  if (c.rng() < defender.power.sails * .05 * output(c, defender, 2)) { kind = 'dodge'; emitCue(c, { kind: 'dodge', ship, room: roomIndex }); }
   else {
     defender.hitAgo = 0;
+    const wardBefore = defender.ward;
     const absorbed = Math.min(defender.ward, damage); defender.ward -= absorbed; damage -= absorbed;
+    if (absorbed > 0) emitCue(c, { kind: 'ward-hit', ship, room: roomIndex, amount: absorbed });
+    if (wardBefore > 0 && defender.ward <= 0) emitCue(c, { kind: 'ward-break', ship, room: roomIndex });
+    if (damage > 0) emitCue(c, { kind: 'impact', ship, room: roomIndex, amount: damage });
     if (damage <= 0) kind = 'ward';
     if (damage > 0) {
       const r = defender.rooms[roomIndex];
@@ -125,7 +134,7 @@ function settle(c: Combat) {
 }
 export function step(c: Combat, dt: number) {
   if (c.paused || c.result || dt <= 0) return;
-  settle(c); if (c.result) return;
+  settle(c); if (c.result) { sweepCues(c); return; }
   c.elapsed += dt;
   stepBoarding(c, dt);
   const fighting = new Set(allCrew(c).filter(p => p.health > 0 && p.transit?.phase !== 'crossing' && engaged(c, p)));
@@ -155,4 +164,5 @@ export function step(c: Combat, dt: number) {
   // Losing takes precedence for simultaneous sinking; defeat freezes the final snapshot.
   settle(c);
   c.events = c.events.slice(-24);
+  sweepCues(c);
 }

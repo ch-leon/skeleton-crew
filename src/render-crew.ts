@@ -1,3 +1,4 @@
+import { drawEnemyBadge, drawMark, pirateMark, type MarkShape } from './identity';
 import { allCrew, BOARDING, engaged, type ShipId } from './boarding';
 import { drawPirateArt } from './battle-art';
 import { clamp, type Combat, type Pirate } from './combat';
@@ -88,7 +89,7 @@ function drawRope(ctx: CanvasRenderingContext2D, from: Point, to: Point, sag: nu
   ctx.restore();
 }
 
-function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selected: boolean, time: number) {
+function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selected: boolean, time: number, mark?: MarkShape) {
   const { pirate: p, action, faceLeft } = actor;
   const color = crewColor(c, p);
   const phase = time * 8 + c[p.faction].crew.indexOf(p) * 1.7;
@@ -114,14 +115,10 @@ function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selec
     ctx.restore();
   }
   const badgeX = Math.round(x - direction * height * .32);
-  ctx.fillStyle = '#152129'; ctx.fillRect(badgeX - 2, feetY - 5, 5, 5);
-  ctx.fillStyle = color;
-  if (p.faction === 'enemy') {
-    ctx.beginPath(); ctx.moveTo(badgeX, feetY - 5); ctx.lineTo(badgeX + 3, feetY - 2);
-    ctx.lineTo(badgeX, feetY); ctx.lineTo(badgeX - 2, feetY - 2); ctx.fill();
-  } else {
-    ctx.fillRect(badgeX - 1, feetY - 4, 3, 3);
-  }
+  const badgeSize = Math.min(20, Math.max(14, height * .5));
+  if (p.faction === 'enemy') drawEnemyBadge(ctx, badgeX, feetY - 5, 12, color);
+  else if (mark) drawMark(ctx, pirateMark(p.name, mark), badgeX, feetY - 5, badgeSize, color);
+  else { ctx.fillStyle = color; ctx.fillRect(badgeX - 1, feetY - 4, 3, 3); }
   if (action === 'repair' && beat > .55) {
     const handX = Math.round(x + direction * height * .42);
     ctx.fillStyle = c[p.shipId].rooms[p.room].fire > 0 ? '#94d8e1' : '#ffce79';
@@ -133,7 +130,7 @@ function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selec
 }
 
 /** Draw each traveller in one place. The simulation retains room occupancy until the last travel tick. */
-export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[], selected: Pirate | undefined, time: number) {
+export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[], selected: Pirate | undefined, time: number, marks?: ReadonlyMap<string, MarkShape>, reduced = false) {
   const crew = allCrew(c);
   const paths = walksByBattle.get(c) ?? new Map<Pirate, Walk>();
   walksByBattle.set(c, paths);
@@ -170,7 +167,7 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
     if (transit?.phase === 'crossing') {
       const origin = project(transit.originShip, deckPosition(transit.originShip, transit.originRoom, p));
       const to = project(transit.destinationShip, deckPosition(transit.destinationShip, transit.destinationRoom, p));
-      const progress = clamp(1 - transit.remaining / BOARDING.cross);
+      const progress = reduced ? .5 : clamp(1 - transit.remaining / BOARDING.cross);
       const sag = Math.min(13, boxes[0].h * .23);
       const grip = height * .64;
       drawRope(ctx, { x: origin.x, y: origin.y - grip }, { x: to.x, y: to.y - grip }, sag,
@@ -181,7 +178,7 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
     } else if (walking(p) || paths.has(p)) {
       const to = deckPosition(p.shipId, p.destination, p);
       const path = walkPose(paths, p, from, to, c.elapsed);
-      point = project(p.shipId, path.position);
+      if (!reduced) point = project(p.shipId, path.position);
       faceLeft = path.faceLeft;
       action = 'walk';
     } else {
@@ -194,7 +191,7 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
   }
   actors.sort((a, b) => Number(a.pirate === selected) - Number(b.pirate === selected));
   for (const actor of actors) {
-    const center = drawActor(ctx, c, actor, actor.pirate === selected, time);
+    const center = drawActor(ctx, c, actor, actor.pirate === selected, time, marks?.get(actor.pirate.id));
     const p = actor.pirate;
     if (p.faction !== 'player' || p.shipId !== 'player' || p.health <= 0 || p.transit) continue;
     // Split the three-pixel beam between adjacent rooms, even when a walk stops on it.
