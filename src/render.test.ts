@@ -45,6 +45,17 @@ function advance(c: Combat, ticks: number) {
 }
 
 describe('battlefield crew', () => {
+  it('preserves the room warning while a raider crosses and after landing', () => {
+    const c = battle();
+    const raider = c.enemy.crew[0];
+    raider.room = raider.destination = 4;
+    queueBoard(c, raider.id, 0);
+    advance(c, 25);
+    expect(frame(c).labels.some(s => s.includes('BOARDER'))).toBe(true);
+    advance(c, 30);
+    expect(frame(c).labels).toContain('⚠ BOARDER');
+  });
+
   it('offers a paused walker for inspection in the displayed room and clears the empty origin', () => {
     const c = battle();
     moveCrewById(c, 'rook', 'player', 5);

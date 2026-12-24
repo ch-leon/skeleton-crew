@@ -1,0 +1,251 @@
+/**
+ * One command path for every battle interaction (#17). The DOM layer only
+ * forwards taps here; orders themselves still go through `routeRoomOrder` and
+ * the boarding API, so the benchmark, tests and UI share the same rules.
+ *
+ * Prompt priority: current danger, then any requested explanation or order
+ * feedback, then the selected pirate's real location and active order, then
+ * general guidance. Feedback stays until the next deliberate action or a new
+ * urgent alert.
+ */
+import { ROOM_NAMES, type Combat, type Pirate, type System } from './combat';
+import { cancelBoard, type CommandMode, type ShipId } from './boarding';
+import { routeRoomOrder, type FeatureAdapters } from './contracts';
+import { isNewAlert, playerThreats, threatKey, threatText } from './threats';
+
+export type Tone = 'danger' | 'error' | 'info' | 'ok' | 'guide';
+export interface Feedback { text: string; tone: Exclude<Tone, 'danger' | 'guide'>; alertKey: string; stateKey: string }
+export interface CommandUI { selectedId: string | null; mode: CommandMode; feedback: Feedback | null }
+export type OutcomeKind = 'paused' | 'aimed' | 'selected' | 'deselected' | 'ordered' | 'info' | 'rejected' | 'mode';
+export interface Outcome { ok: boolean; kind: OutcomeKind; message: string }
+export interface Prompt { primary: { text: string; tone: Tone }; secondary: string }
+
+export function createCommandUI(): CommandUI { return { selectedId: null, mode: 'inspect', feedback: null }; }
+
+const room = (index: number) => ROOM_NAMES[index];
+const findOwned = (c: Combat, id: string | null) => (id ? c.player.crew.find(p => p.id === id) : undefined);
+const home = (p: Pirate) => p.shipId === p.faction;
+const crossing = (p: Pirate) => p.transit?.phase === 'crossing';
+const selectable = (p: Pirate) => p.health > 0 && home(p) && !crossing(p);
+
+/** Where the selected pirate is and what they are doing; a change (arrival, cancel) retires feedback. */
+function pirateKey(c: Combat, ui: CommandUI) {
+  const p = findOwned(c, ui.selectedId);
+  return p ? `${p.id}:${p.shipId}:${p.transit?.phase ?? '-'}:${p.transit?.retreat ?? '-'}:${p.health > 0}` : '';
+}
+function feedback(c: Combat, ui: CommandUI, text: string, tone: Feedback['tone']) {
+  ui.feedback = { text, tone, alertKey: threatKey(playerThreats(c)), stateKey: pirateKey(c, ui) };
+}
+function outcome(c: Combat, ui: CommandUI, ok: boolean, kind: OutcomeKind, message = '', tone?: Feedback['tone']): Outcome {
+  if (message && tone) feedback(c, ui, message, tone); else ui.feedback = null;
+  return { ok, kind, message };
+}
+
+/** Turns a rules-layer reason into something a captain can act on. */
+export function readableReason(c: Combat, reason: string, p?: Pirate): string {
+  const name = p?.name ?? 'That pirate';
+  switch (reason) {
+    case 'Hook cooling down': return `Hook cooling down: ready in ${Math.ceil(c.boarding.hooks.player.cooldown)}s.`;
+    case 'Already home': return `${name} is already home.`;
+    case 'Already crossing': return `${name} is mid-crossing; orders resume when they land.`;
+    case 'Crew incapacitated': case 'Crew unavailable': return `${name} is incapacitated and can't take orders.`;
+    case 'Room unavailable': return `${name} can't reach that room from where they are.`;
+    case 'Battle finished': return 'The battle is over.';
+    case 'Unknown crew': case 'Select a pirate first': return 'Select a pirate first.';
+    case 'Boarding unavailable': return 'Boarding is unavailable on this voyage.';
+    default: return reason.endsWith('.') ? reason : `${reason}.`;
+  }
+}
+
+export function roomInfo(c: Combat, ship: ShipId, index: number): string {
+  const r = c[ship].rooms[index], capture = c.boarding.capture[ship][index];
+  const hazards = [r.fire > .01 ? 'fire' : '', r.breach > .01 ? 'breach' : '', r.water > .05 ? `${Math.round(r.water * 100)}% flooded` : '', capture.captured ? 'captured' : ''].filter(Boolean);
+  const crew = c[ship].crew.concat(ship === 'player' ? c.enemy.crew : c.player.crew).filter(p => p.shipId === ship && p.room === index && p.health > 0 && !crossing(p));
+  return `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}: ${Math.round(r.health)}% condition${hazards.length ? ` · ${hazards.join(', ')}` : ''}${crew.length ? ` · ${crew.map(p => p.name).join(', ')}` : ''}.`;
+}
+
+export function systemInfo(c: Combat, system: Exclude<System, 'cannons'>): string {
+  const n = c.player.power[system];
+  if (system === 'ward') return `Ward-witch: absorbs hits before the hull (${Math.floor(c.player.ward)}/${c.modifiers.wardCapacity} now) and recharges after 5s without a hit. More power recharges faster.`;
+  if (system === 'sails') return `Sails: each power adds 5% chance to dodge a broadside (${n * 5}% now). Damage and capture reduce it.`;
+  return `Bilge pumps: each power drains flood water from every room (${n === 0 ? 'offline' : `${n} power`}). Flooding slows crew and damages rooms.`;
+}
+
+/** Clears prompts that no longer match the simulation: incapacitation, landing, new alerts. */
+export function syncCommands(c: Combat, ui: CommandUI) {
+  const p = findOwned(c, ui.selectedId);
+  if (ui.selectedId && !p) { ui.selectedId = null; ui.mode = 'inspect'; }
+  if (p && p.health <= 0) {
+    ui.selectedId = null; ui.mode = 'inspect';
+    feedback(c, ui, `${p.name} is incapacitated; their orders were cleared.`, 'error');
+  }
+  if (ui.mode === 'board' && (!p || !home(p) || crossing(p))) ui.mode = p ? 'move' : 'inspect';
+  if (ui.mode === 'retreat') ui.mode = p ? 'move' : 'inspect';
+  if (ui.feedback && (isNewAlert(ui.feedback.alertKey, playerThreats(c)) || (ui.feedback.stateKey && ui.feedback.stateKey !== pirateKey(c, ui)))) ui.feedback = null;
+}
+
+// A walker is drawn between stations while the simulation still owns the origin.
+// An explicit null means the drawn room is empty. Headless callers use occupancy.
+function inspectionTarget(c: Combat, index: number, visibleId?: string | null) {
+  return c.player.crew.find(p => selectable(p) && !p.transit &&
+    (visibleId === undefined ? p.room === index : p.id === visibleId));
+}
+
+/** The single entry point for battlefield room taps. */
+export function tapRoom(c: Combat, ui: CommandUI, ship: ShipId, index: number, features: FeatureAdapters, visibleId?: string | null): Outcome {
+  if (c.result) return outcome(c, ui, false, 'rejected', 'The battle is over.', 'error');
+  if (!Number.isInteger(index) || index < 0 || index > 5) return outcome(c, ui, false, 'rejected', 'That room is unavailable.', 'error');
+  // A running battlefield tap only pauses. It never issues an order or changes the target.
+  if (!c.paused) { c.paused = true; return outcome(c, ui, true, 'paused', 'Paused. Give your orders, then Resume ▶.', 'info'); }
+  syncCommands(c, ui);
+  if (ui.mode === 'aim') {
+    if (ship !== 'enemy') return outcome(c, ui, false, 'info', `${roomInfo(c, ship, index)} Aim at an enemy room.`, 'info');
+    const result = routeRoomOrder(c, 'aim', null, 'enemy', index, features);
+    if (!result.ok) return outcome(c, ui, false, 'rejected', readableReason(c, result.reason), 'error');
+    ui.mode = 'inspect';
+    return outcome(c, ui, true, 'aimed', `Target: enemy ${room(index)}. Cannons fire there on every charge.`, 'ok');
+  }
+  const p = findOwned(c, ui.selectedId);
+  if (!p) {
+    if (ship === 'enemy') return outcome(c, ui, false, 'info', `${roomInfo(c, 'enemy', index)} To aim here, tap ✹ Cannons first.`, 'info');
+    const occupant = inspectionTarget(c, index, visibleId);
+    if (!occupant) return outcome(c, ui, false, 'info', `${roomInfo(c, 'player', index)} Select a pirate, then tap here to send them.`, 'info');
+    ui.selectedId = occupant.id; ui.mode = 'move';
+    return outcome(c, ui, true, 'selected');
+  }
+  if (crossing(p)) return outcome(c, ui, false, 'rejected', readableReason(c, 'Already crossing', p), 'error');
+  if (home(p)) {
+    if (ship === 'enemy') {
+      if (ui.mode !== 'board') return outcome(c, ui, false, 'info', `${roomInfo(c, 'enemy', index)} ${p.name} must Board first (Crew orders).`, 'info');
+      const result = routeRoomOrder(c, 'board', p.id, 'enemy', index, features);
+      if (!result.ok) return outcome(c, ui, false, 'rejected', `Can't board: ${readableReason(c, result.reason, p)}`, 'error');
+      ui.mode = 'move';
+      return outcome(c, ui, true, 'ordered');
+    }
+    if (p.room === index && p.travel === 0 && !p.transit) {
+      // Crowded rooms: tapping the selected pirate's own room cycles to the next pirate there.
+      const here = c.player.crew.filter(q => selectable(q) && q.room === index && !q.transit && q.travel === 0);
+      if (here.length > 1) { const next = here[(here.indexOf(p) + 1) % here.length]; ui.selectedId = next.id; ui.mode = 'move'; return outcome(c, ui, true, 'selected'); }
+      return outcome(c, ui, false, 'info', `${p.name} is already in ${room(index)}.`, 'info');
+    }
+  } else if (ship === 'player') {
+    return outcome(c, ui, false, 'info', `${p.name} is aboard the enemy. Use Retreat in Crew orders to come home.`, 'info');
+  }
+  const result = routeRoomOrder(c, 'move', p.id, ship, index, features);
+  if (!result.ok) return outcome(c, ui, false, 'rejected', `Can't move: ${readableReason(c, result.reason, p)}`, 'error');
+  ui.mode = 'move';
+  return outcome(c, ui, true, 'ordered');
+}
+
+export function selectCrew(c: Combat, ui: CommandUI, id: string): Outcome {
+  if (c.result) return outcome(c, ui, false, 'rejected', 'The battle is over.', 'error');
+  c.paused = true;
+  const p = findOwned(c, id);
+  if (!p) return outcome(c, ui, false, 'rejected', 'Select one of your pirates.', 'error');
+  if (p.health <= 0) return outcome(c, ui, false, 'rejected', readableReason(c, 'Crew incapacitated', p), 'error');
+  if (ui.selectedId === id) { ui.selectedId = null; ui.mode = 'inspect'; return outcome(c, ui, true, 'deselected'); }
+  ui.selectedId = id; ui.mode = 'move';
+  return outcome(c, ui, true, 'selected');
+}
+
+export function selectSystem(c: Combat, ui: CommandUI, system: System): Outcome {
+  if (c.result) return outcome(c, ui, false, 'rejected', 'The battle is over.', 'error');
+  c.paused = true; ui.selectedId = null;
+  if (system === 'cannons') { ui.mode = ui.mode === 'aim' ? 'inspect' : 'aim'; return outcome(c, ui, true, 'mode'); }
+  ui.mode = 'inspect';
+  return outcome(c, ui, true, 'info', systemInfo(c, system), 'info');
+}
+
+/** Board / retreat / cancel from the crew orders dialog. */
+export function chooseBoard(c: Combat, ui: CommandUI): Outcome {
+  const p = findOwned(c, ui.selectedId);
+  if (c.result) return outcome(c, ui, false, 'rejected', 'The battle is over.', 'error');
+  if (!p) return outcome(c, ui, false, 'rejected', 'Select a pirate first.', 'error');
+  c.paused = true;
+  if (p.health <= 0) return outcome(c, ui, false, 'rejected', readableReason(c, 'Crew incapacitated', p), 'error');
+  if (!home(p)) return outcome(c, ui, false, 'rejected', `${p.name} is already aboard the enemy.`, 'error');
+  if (crossing(p)) return outcome(c, ui, false, 'rejected', readableReason(c, 'Already crossing', p), 'error');
+  if (c.boarding.hooks.player.cooldown > 0) return outcome(c, ui, false, 'rejected', `Can't board: ${readableReason(c, 'Hook cooling down', p)}`, 'error');
+  ui.mode = 'board';
+  return outcome(c, ui, true, 'mode');
+}
+export function chooseRetreat(c: Combat, ui: CommandUI, features: FeatureAdapters): Outcome {
+  const p = findOwned(c, ui.selectedId);
+  if (!p) return outcome(c, ui, false, 'rejected', 'Select a pirate first.', 'error');
+  if (!features.boarding) return outcome(c, ui, false, 'rejected', 'Boarding is unavailable on this voyage.', 'error');
+  c.paused = true;
+  const result = features.boarding.queueRetreat(c, p.id);
+  if (!result.ok) return outcome(c, ui, false, 'rejected', `Can't retreat: ${readableReason(c, result.reason, p)}`, 'error');
+  ui.mode = 'move';
+  return outcome(c, ui, true, 'ordered');
+}
+export function chooseCancel(c: Combat, ui: CommandUI): Outcome {
+  const p = findOwned(c, ui.selectedId);
+  if (!p) return outcome(c, ui, false, 'rejected', 'Select a pirate first.', 'error');
+  c.paused = true;
+  if (!p.transit) return outcome(c, ui, false, 'rejected', `${p.name} has no pending boarding order.`, 'error');
+  const result = cancelBoard(c, p.id);
+  if (!result.ok) return outcome(c, ui, false, 'rejected', `Can't cancel: ${readableReason(c, result.reason, p)}`, 'error');
+  ui.mode = 'move';
+  return outcome(c, ui, true, 'ordered', `Order cancelled. ${p.name} stays in ${home(p) ? 'your' : 'the enemy'} ${room(p.room)}.`, 'ok');
+}
+
+/** The selected pirate's real location, active order and next action. */
+export function pirateStatus(c: Combat, p: Pirate, mode: CommandMode): string {
+  const t = p.transit;
+  if (p.health <= 0) return `${p.name} is incapacitated.`;
+  if (t?.phase === 'crossing') return `${p.name} crossing to ${t.destinationShip === 'player' ? 'your' : 'enemy'} ${room(t.destinationRoom)} · lands in ${t.remaining.toFixed(1)}s.`;
+  if (t?.phase === 'attachment') return `${p.name}'s hook attaching to enemy ${room(t.destinationRoom)} · ${t.remaining.toFixed(1)}s, then a 3s crossing. Cancel in Crew orders.`;
+  if (t?.phase === 'staging') return t.retreat ? `${p.name} heading to the enemy Cargo hold to retreat home.` : `${p.name} heading to Cargo hold to board enemy ${room(t.destinationRoom)}.`;
+  if (t) {
+    const cooldown = c.boarding.hooks.player.cooldown;
+    return t.retreat ? `${p.name}: retreat queued, waiting for the hook.` : `${p.name}: boarding enemy ${room(t.destinationRoom)} queued${cooldown > 0 ? ` · hook ready in ${Math.ceil(cooldown)}s` : ''}. Cancel in Crew orders.`;
+  }
+  if (!home(p)) return p.travel > 0 ? `${p.name} aboard the enemy, moving to enemy ${room(p.destination)} · ${p.travel.toFixed(1)}s.` : `${p.name} aboard the enemy in ${room(p.room)} → tap an enemy room to move, or Retreat in Crew orders.`;
+  if (mode === 'board') return `Board with ${p.name}: tap an enemy room. Cannon target stays enemy ${room(c.target)}.`;
+  if (p.travel > 0) return `${p.name} moving to ${room(p.destination)} · ${p.travel.toFixed(1)}s.`;
+  return `${p.name} in ${room(p.room)} → tap one of your rooms to move them, or open Crew orders.`;
+}
+
+export function guidance(c: Combat, ui: CommandUI): string {
+  if (c.result) return c.result === 'win' ? 'Victory! The enemy is sinking.' : 'The Wayward is sinking.';
+  if (ui.mode === 'aim') return `Aim: tap an enemy room. Cannons fire there on every charge (now enemy ${room(c.target)}).`;
+  // The initial pause always states the objective and the repeating target.
+  if (c.paused && c.elapsed === 0) return `Sink the ${c.ghost ? 'Pale Sovereign' : 'Black Fin'}: cannons repeat at enemy ${room(c.target)}. Aim with ✹ Cannons, then Resume ▶.`;
+  return c.paused ? `Paused · target enemy ${room(c.target)}. Select a pirate, or Resume ▶.` : `Firing at enemy ${room(c.target)} · tap the battlefield to pause.`;
+}
+
+export function commandPrompt(c: Combat, ui: CommandUI): Prompt {
+  const lines: { text: string; tone: Tone }[] = [];
+  const threats = playerThreats(c);
+  if (threats.length && !c.result) lines.push({ text: threatText(threats[0]), tone: 'danger' });
+  if (ui.feedback) lines.push({ text: ui.feedback.text, tone: ui.feedback.tone });
+  const p = findOwned(c, ui.selectedId);
+  if (p && !c.result) lines.push({ text: pirateStatus(c, p, ui.mode), tone: 'guide' });
+  lines.push({ text: guidance(c, ui), tone: 'guide' });
+  return { primary: lines[0], secondary: lines[1]?.text ?? '' };
+}
+
+/** Accessible label that matches what a tap on this room will actually do. */
+export function roomLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number, visibleId?: string | null): string {
+  const name = `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}`;
+  if (c.result) return `${name} (battle over)`;
+  if (!c.paused) return `Pause battle (${name})`;
+  if (ui.mode === 'aim') return ship === 'enemy' ? `Aim cannons at enemy ${room(index)}` : `${name} (information)`;
+  const p = findOwned(c, ui.selectedId);
+  if (!p) {
+    if (ship === 'enemy') return `${name} (information)`;
+    const occupant = inspectionTarget(c, index, visibleId);
+    return occupant ? `Select ${occupant.name} in ${room(index)}` : `${name} (information)`;
+  }
+  if (crossing(p)) return `${name} (information; ${p.name} is crossing)`;
+  if (home(p)) {
+    if (ship === 'enemy') return ui.mode === 'board' ? `Board enemy ${room(index)} with ${p.name}` : `${name} (information; use Board)`;
+    if (p.room === index && p.travel === 0 && !p.transit) {
+      const others = c.player.crew.filter(q => q !== p && selectable(q) && q.room === index && !q.transit && q.travel === 0);
+      return others.length ? `Select next pirate in ${room(index)}` : `${name} (${p.name} is here)`;
+    }
+    return `Move ${p.name} to ${room(index)}`;
+  }
+  return ship === 'enemy' ? `Move ${p.name} to enemy ${room(index)}` : `${name} (information; use Retreat)`;
+}

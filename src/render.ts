@@ -2,14 +2,16 @@ import { BOARDING, allCrew } from './boarding';
 import { drawFlameArt, drawSeaArt, drawShipArt } from './battle-art';
 import { clamp, ROOM_NAMES, type Combat, type Effect, type Pirate, type Room } from './combat';
 import { crewColor, drawCrew } from './render-crew';
+import { playerThreats, threatBadge } from './threats';
 
 export { colors } from './render-crew';
+export interface DrawOptions { reducedMotion?: boolean }
 interface CrewTarget { id: string; x: number; y: number }
 export interface Box { x: number; y: number; w: number; h: number; enemy: boolean; index: number; crewTargets: CrewTarget[] }
 type Context = CanvasRenderingContext2D;
 const fullCircle = Math.PI * 2;
 
-function roomBoxes(w: number, h: number): Box[] {
+export function layoutRooms(w: number, h: number): Box[] {
   // Three 44px room targets plus beams and hull margins must fit on each deck.
   const shipW = clamp(w * .425, 3 * 44 + 28, 520);
   const roomW = (shipW - 28) / 3;
@@ -183,13 +185,13 @@ function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefine
   }
 }
 
-function drawShot(ctx: Context, effect: Effect, boxes: Box[]) {
+function drawShot(ctx: Context, effect: Effect, boxes: Box[], reduced: boolean) {
   const source = boxes[effect.fromEnemy ? 6 : 0];
   const target = boxes[(effect.fromEnemy ? 0 : 6) + effect.room];
   const direction = effect.fromEnemy ? -1 : 1;
   const startX = source.x + source.w * (effect.fromEnemy ? .07 : .50), startY = source.y + source.h * .58;
   const endX = target.x + target.w / 2, endY = target.y + target.h * .56;
-  const age = Math.max(0, 1.1 - effect.life), progress = clamp(age / .48);
+  const age = reduced ? .6 : Math.max(0, 1.1 - effect.life), progress = clamp(age / .48);
   const point = (t: number) => ({
     x: startX + (endX - startX) * t,
     y: startY + (endY - startY) * t - Math.sin(t * Math.PI) * Math.min(30, source.h * .55),
@@ -227,17 +229,50 @@ function drawShot(ctx: Context, effect: Effect, boxes: Box[]) {
   ctx.restore();
 }
 
-export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: number | string | null, aim: boolean, time = c.elapsed): Box[] {
+function drawThreats(ctx: Context, c: Combat, boxes: Box[]) {
+  for (const p of c.enemy.crew) {
+    const t = p.transit;
+    if (t?.phase !== 'attachment' || t.destinationShip !== 'player') continue;
+    const from = boxes[6 + t.originRoom], to = boxes[t.destinationRoom];
+    ctx.save();
+    ctx.strokeStyle = '#ff8a73'; ctx.setLineDash([4, 4]); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(from.x + from.w / 2, from.y + 8);
+    ctx.lineTo(to.x + to.w / 2, to.y + 8); ctx.stroke(); ctx.restore();
+  }
+  const warned = new Set<number>();
+  for (const threat of playerThreats(c)) {
+    if (warned.has(threat.room)) continue;
+    warned.add(threat.room);
+    const b = boxes[threat.room];
+    ctx.save();
+    ctx.strokeStyle = '#ff8a73'; ctx.lineWidth = 3;
+    if (threat.kind === 'hook' || threat.kind === 'crossing') ctx.setLineDash([6, 4]);
+    ctx.strokeRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h - 3);
+    ctx.fillStyle = '#3a1414e6'; ctx.fillRect(b.x + 3, b.y + b.h - 19, b.w - 6, 13);
+    ctx.font = 'bold 10px ui-monospace, monospace'; ctx.textAlign = 'center'; ctx.fillStyle = '#ffd2c4';
+    ctx.fillText(threatBadge(threat), b.x + b.w / 2, b.y + b.h - 9, b.w - 10);
+    ctx.restore();
+  }
+}
+
+export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: number | string | null, aim: boolean, time = c.elapsed, options: DrawOptions = {}): Box[] {
   const { width: w, height: h } = canvas.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
   }
-  const ctx = canvas.getContext('2d')!;
+  const boxes = layoutRooms(w, h), ships = [boxes.slice(0, 6), boxes.slice(6)];
+  let ctx: Context | null;
+  try { ctx = canvas.getContext('2d'); } catch { ctx = null; }
+  if (!ctx || typeof ctx.setTransform !== 'function') {
+    for (const p of c.player.crew) {
+      if (p.shipId === 'player' && !p.transit && p.health > 0) boxes[p.room].crewTargets.push({ id: p.id, x: 0, y: 0 });
+    }
+    return boxes;
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.imageSmoothingEnabled = false;
-  const boxes = roomBoxes(w, h), ships = [boxes.slice(0, 6), boxes.slice(6)];
   const waterline = boxes[0].y + boxes[0].h * 1.65;
-  const clock = c.paused || c.result ? c.elapsed : time;
+  const clock = options.reducedMotion ? 0 : c.paused || c.result ? c.elapsed : time;
   const selectedPirate = typeof selected === 'string' ? allCrew(c).find(p => p.id === selected)
     : selected === null ? undefined : c.player.crew[selected];
 
@@ -251,8 +286,9 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
     drawHazards(ctx, b, c[ship].rooms[b.index], c.boarding.capture[ship][b.index].captured, clock);
   }
   const hidden = drawCrew(ctx, c, boxes, selectedPirate, clock);
-  for (const effect of c.effects) drawShot(ctx, effect, boxes);
+  for (const effect of c.effects) drawShot(ctx, effect, boxes, !!options.reducedMotion);
   for (const rooms of ships) shipStatus(ctx, c, rooms, w < 750);
-  boxes.forEach((box, i) => roomStatus(ctx, c, box, selectedPirate, aim, hidden[i], w < 750));
+  for (const [i, box] of boxes.entries()) roomStatus(ctx, c, box, selectedPirate, aim, hidden[i], w < 750);
+  drawThreats(ctx, c, boxes);
   return boxes;
 }
