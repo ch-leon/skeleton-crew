@@ -66,7 +66,7 @@ export function roomInfo(c: Combat, ship: ShipId, index: number): string {
 
 export function systemInfo(c: Combat, system: Exclude<System, 'cannons'>): string {
   const n = c.player.power[system];
-  if (system === 'ward') return `Ward-witch: absorbs hits before the hull (${Math.floor(c.player.ward)}/${c.modifiers.wardCapacity} now) and recharges after 5s without a hit. More power recharges faster.`;
+  if (system === 'ward') return `Ward-witch (${Math.floor(c.player.ward)}/${c.modifiers.wardCapacity}) absorbs hits. Recharges after 5s without a hit, faster with more power.`;
   if (system === 'sails') return `Sails: each power adds 5% chance to dodge a broadside (${n * 5}% now). Damage and capture reduce it.`;
   return `Bilge pumps: each power drains flood water from every room (${n === 0 ? 'offline' : `${n} power`}). Flooding slows crew and damages rooms.`;
 }
@@ -84,8 +84,15 @@ export function syncCommands(c: Combat, ui: CommandUI) {
   if (ui.feedback && (isNewAlert(ui.feedback.alertKey, playerThreats(c)) || (ui.feedback.stateKey && ui.feedback.stateKey !== pirateKey(c, ui)))) ui.feedback = null;
 }
 
+// A walker is drawn between stations while the simulation still owns the origin.
+// An explicit null means the drawn room is empty. Headless callers use occupancy.
+function inspectionTarget(c: Combat, index: number, visibleId?: string | null) {
+  return c.player.crew.find(p => selectable(p) && !p.transit &&
+    (visibleId === undefined ? p.room === index : p.id === visibleId));
+}
+
 /** The single entry point for battlefield room taps. */
-export function tapRoom(c: Combat, ui: CommandUI, ship: ShipId, index: number, features: FeatureAdapters): Outcome {
+export function tapRoom(c: Combat, ui: CommandUI, ship: ShipId, index: number, features: FeatureAdapters, visibleId?: string | null): Outcome {
   if (c.result) return outcome(c, ui, false, 'rejected', 'The battle is over.', 'error');
   if (!Number.isInteger(index) || index < 0 || index > 5) return outcome(c, ui, false, 'rejected', 'That room is unavailable.', 'error');
   // A running battlefield tap only pauses. It never issues an order or changes the target.
@@ -101,7 +108,7 @@ export function tapRoom(c: Combat, ui: CommandUI, ship: ShipId, index: number, f
   const p = findOwned(c, ui.selectedId);
   if (!p) {
     if (ship === 'enemy') return outcome(c, ui, false, 'info', `${roomInfo(c, 'enemy', index)} To aim here, tap ✹ Cannons first.`, 'info');
-    const occupant = c.player.crew.find(q => selectable(q) && q.room === index && !q.transit);
+    const occupant = inspectionTarget(c, index, visibleId);
     if (!occupant) return outcome(c, ui, false, 'info', `${roomInfo(c, 'player', index)} Select a pirate, then tap here to send them.`, 'info');
     ui.selectedId = occupant.id; ui.mode = 'move';
     return outcome(c, ui, true, 'selected');
@@ -220,7 +227,7 @@ export function commandPrompt(c: Combat, ui: CommandUI): Prompt {
 }
 
 /** Accessible label that matches what a tap on this room will actually do. */
-export function roomLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number): string {
+export function roomLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number, visibleId?: string | null): string {
   const name = `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}`;
   if (c.result) return `${name} (battle over)`;
   if (!c.paused) return `Pause battle (${name})`;
@@ -228,7 +235,7 @@ export function roomLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number)
   const p = findOwned(c, ui.selectedId);
   if (!p) {
     if (ship === 'enemy') return `${name} (information)`;
-    const occupant = c.player.crew.find(q => selectable(q) && q.room === index && !q.transit);
+    const occupant = inspectionTarget(c, index, visibleId);
     return occupant ? `Select ${occupant.name} in ${room(index)}` : `${name} (information)`;
   }
   if (crossing(p)) return `${name} (information; ${p.name} is crossing)`;

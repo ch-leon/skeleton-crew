@@ -78,6 +78,6 @@ export function hookTipText(c: Combat, t: Threat): { title: string; body: string
   return {
     title: `Boarders! A hook is on your ${room}.`,
     body: `A lone boarder captures a room in ${BOARDING.capture}s and its system stops (${ROOM_SYSTEM_EFFECT[t.room]}). Crew in the room fight back.`,
-    example: defender ? (defender.room === t.room ? `${defender.name} is already in ${room}: keep them there.` : `Try: select ${defender.name}, then tap your ${room}.`) : `Select a pirate, then tap your ${room}.`,
+    example: defender ? (defender.room === t.room && !defender.travel ? `${defender.name} is already in ${room}: keep them there.` : `Try: select ${defender.name}, then tap your ${room}.`) : `Select a pirate, then tap your ${room}.`,
   };
 }
