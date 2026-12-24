@@ -4,7 +4,7 @@
 Static Vite + TypeScript canvas game, no backend or external assets. One sea, five sequential chart nodes: three two-choice encounters and two battles, ending against the tougher Pale Sovereign. Persistent hull, gold and three pirates' morale; battle rewards; victory/defeat ship's log; restart. Canvas cutaway ships have six rooms each. Dark nautical ink, brass and ghost green palette.
 
 ## Controls & phone layout
-Landscape iPhone Safari is the primary target (667×375 CSS px and larger); portrait shows a rotation curtain and pauses combat. All interactive hit areas are at least 44×44 CSS px. Touch battlefield to pause, then select a pirate (roster or room), then a friendly room to order movement. Select Cannons, then an enemy room to set repeating fire. Bottom rail −/+ buttons distribute six power across four systems (0–3 each). Explicit Resume / Pause toggle; Space on desktop. Orders queue while paused and execute on resume. Switching tabs pauses. Help explains the same controls. No gesture or audio dependency: synthesized sound is optional, starts on the first tap, and every cue has a visible equivalent.
+Landscape iPhone Safari is the primary target (667×375 CSS px and larger). A phone in portrait shows a rotation curtain and pauses combat. Desktop windows support either orientation. All interactive hit areas are at least 44×44 CSS px. Touch battlefield to pause, then select a pirate (roster or room), then a friendly room to order movement. Select Cannons, then an enemy room to set repeating fire. Bottom rail −/+ buttons distribute six power across four systems (0–3 each). Explicit Resume / Pause toggle, with Space on desktop. Orders queue while paused and execute on resume. Switching tabs pauses. Help explains the same controls. No gesture or audio dependency. Synthesized sound is optional, starts on the first tap, and every cue has a visible equivalent.
 
 ## Systems & initial balance
 - Hull: player 180, raider 130, ghost 170. Gold starts 25; wins pay 35 / 65. No hull repair from crew: encounters provide hull repairs.
@@ -17,7 +17,7 @@ Landscape iPhone Safari is the primary target (667×375 CSS px and larger); port
 
 ## Acceptance checks
 - `npm ci`, `npm test`, `npm run build` pass; build uses `/skeleton-crew/` asset prefix.
-- Both ships show six touchable rooms; three named traits, morale and health are visible. Every action target measures ≥44 px at 667×375. Portrait blocks play; rotation/tab hiding pauses.
+- Both ships show six touchable rooms. Three named traits, morale and health are visible. Every action target measures ≥44 px at 667×375. Turning a phone upright or hiding the tab pauses play. A tall desktop window allows sailing, crew commands and resuming combat.
 - While paused, elapsed time, hazards, reload and movement freeze. Crew movement, repeat target and power changes take effect after resume; total allocated power never exceeds six.
 - Ward absorbs before hull; sails dodge; cannon power/trait changes reload; holes admit water; pumps drain; fires spread; crew repair/extinguish; low morale slows work. AI fires at random rooms.
 - Five nodes can complete in order; exactly two choices per text encounter change resources; first battle awards gold; final ghost is stronger; hull 0 loses, enemy hull 0 wins; ending records choices, battles and surviving crew.

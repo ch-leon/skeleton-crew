@@ -150,7 +150,9 @@ describe('combat effects, persistence and reduced motion (#31)', () => {
       vfx.update(c);
       const { canvas, calls } = recordingCanvas(667, 117);
       const boxes = drawBattle(canvas, c, null, false, c.elapsed, { reducedMotion, vfx });
-      expect(boxes).toEqual(expect.arrayContaining(layoutRooms(667, 117))); expect(boxes).toHaveLength(12);
+      // Crew hit points follow the sprites. Only the room rectangles must stay fixed.
+      const geometry = ({ crewTargets: _, ...room }: (typeof boxes)[number]) => room;
+      expect(boxes.map(geometry)).toEqual(layoutRooms(667, 117).map(geometry)); expect(boxes).toHaveLength(12);
       // Every room background is painted exactly at its hit box.
       for (const b of layoutRooms(667, 117)) expect(calls.some(k => k.op === 'fillRect' && k.args[0] === b.x && k.args[1] === b.y && k.args[2] === b.w && k.args[3] === b.h)).toBe(true);
     }

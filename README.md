@@ -6,18 +6,19 @@ A fantasy pirate, FTL-style real-time-with-pause roguelite for **landscape iPhon
 
 ## Play
 
-1. Hold your phone sideways. Tap **Weigh anchor**, make your first choice, and follow the highlighted chart node.
+1. Open the game in a desktop browser, or hold your phone sideways. Start a **New voyage** or **Continue** a saved one. Choose a reachable stop on the chart and press **Sail**.
 2. Battles start paused. Tap a pirate in the roster, then a friendly room to order movement. Orders execute after **Resume**. Crew automatically extinguish fires, seal breaches, then repair room systems. They cannot restore hull in combat.
-3. Tap **Cannons** on the bottom rail, then an enemy room to target it. Cannons automatically repeat fire when charged; the gold outline marks the target. You can also directly tap an enemy room while paused.
+3. Tap **Cannons** on the bottom rail, then an enemy room to target it. Cannons automatically repeat fire when charged; the gold outline marks the target. Tapping an enemy room without choosing Cannons lets you inspect it.
 4. Use **− / +** to distribute six power across Cannons, Ward-witch, Sails and Bilge pumps. Free power from one system before adding it elsewhere. Each system supports 0–3 power. The rail shows power pips; the command strip shows cannon charge.
-5. Touch the battlefield while running to pause. Make your orders, then tap **Resume**; the same button toggles **Pause**. Desktop also supports Space when a button does not have focus. Switching tabs or rotating to portrait pauses combat.
-6. Sink the enemy before your hull reaches zero. Battles pay gold; encounters offer repairs or morale. Complete all five stops to break the curse. Read your ship’s log, then sail again.
+5. Click or tap the battlefield to pause, give orders, then press **Resume**. Desktop also supports Space when a button does not have focus. Switching tabs or turning a phone upright pauses combat. On desktop, resizing the window keeps your voyage running.
+6. Sink the enemy before your hull reaches zero. Battles pay gold; encounters offer repairs or morale. Defeat the Pale Sovereign to break the curse. Read your ship’s log, then sail again.
 
 **The crew:** Rook / Gunner reloads faster when stationed at Cannons. Nell / Mender extinguishes, seals, and repairs faster. Vesper / Witch-touched strengthens ward recharge when stationed at Ward-witch. Their roster shows morale (MRL), health (HP), and destination. Morale below 35 slows movement and work; fire can incapacitate crew. Crew recover health after a win.
 
 **The ship:** Green ward absorbs cannon damage and recharges after five seconds without a hit. Sails increase dodge chance. Lower-deck breaches admit water; pumps drain every room. Orange flames spread and hurt crew, rooms and hull; blue water slows crew and harms systems. Send crew to damaged rooms. Room health bars show system condition. Hull, gold and morale carry between battles; hazards and room damage clear between them.
 
-A typical battle lasts **3–5 active minutes**, excluding tactical pauses. The three text encounters each offer two choices. The first battle pays 35 gold; the tougher Pale Sovereign pays 65. The voyage checkpoints to this device after every arrival, choice, purchase and battle.
+A typical battle lasts **3–5 active minutes**, excluding tactical pauses. The game saves your voyage in this browser. If you reload during combat, **Continue** restores the start of that battle, paused.
+
 
 **Telling things apart:** every ship has its own silhouette, gunwale trim, sail cut and flag emblem: the round-bowed Wayward (compass-anchor), the ram-bowed Black Fin (fin), the patched Black Fin salvage rig at depth 4 (crossed hooks) and the spired Pale Sovereign (bone crown). The same emblem marks battle nodes on the chart. Every pirate wears one mark (▲ ● ◆ ■ ★ plus an initial) on their crew card and on their body in the ship cutaway, so you can find a pirate without relying on colour. Combat shows muzzle flashes, shot trails, ward shimmer or shatter, hull splinters, grapple trails, sword sparks, capture flags and floating damage/status pop-ups. Effects never cover or move a room's tap target, and fires, breaches, captures, threats and a broken ward stay drawn after the effect fades. With **Reduce motion** on, every cue is shown as a still badge instead.
 
@@ -40,6 +41,8 @@ npm run preview
 
 `npm run build` type-checks TypeScript and creates static files in `dist/`. Vite’s base is `/skeleton-crew/`, including production asset URLs. Serve the build over HTTP rather than opening `index.html` as a file. No environment variables are needed.
 
+The ship cutaways, room interiors, crew sprites, portraits and ferryman illustration come from two original paintings. For the source images, sprite dimensions and texture preparation command, see the [Hollow Sea artwork guide](art/README.md).
+
 Combat lives in `src/combat.ts`, independent of canvas/DOM. Vitest covers pause invariance, power limits, wards/dodge, crew movement/morale, reload/traits, flooding/pumps, spreading fire, crew damage control, enemy fire and battle outcomes. Twenty seeded first battles also check average pacing against the 180–300 second target. Rendering is in `src/render.ts` (ship and pirate identity in `src/identity.ts`, transient effects in `src/vfx.ts`, driven by the combat cue log in `src/cues.ts`); sound is in `src/audio.ts`; crew memory, loyalty and mutiny rules are in `src/crew-memory.ts`; voyage and touch controls are in `src/app.ts`. See [the short specification](docs/SPEC.md) and [validation record](docs/VALIDATION.md).
 
 ## GitHub Pages
@@ -50,4 +53,4 @@ In the repository’s **Settings → Pages → Build and deployment → Source**
 - `.github/workflows/pages.yml` runs tests/build on every push to `main` (or manual dispatch), uploads `dist`, and deploys using GitHub’s Pages Actions and OIDC. No deployment secrets are needed.
 - The workflow uses a `github-pages` environment and serialized deployments. Check its deployment URL and job status in Actions after merging.
 
-Physical iPhone Safari verification is still required, especially browser toolbar/safe-area behavior. Browser automation uses phone-sized Chromium viewports; it does not establish Safari device compatibility by itself.
+The battle and Widow’s Passage layouts have been exercised in phone-sized WebKit and Chromium viewports. A physical iPhone Safari playthrough is still needed to verify the browser toolbar and safe-area behavior on a device.

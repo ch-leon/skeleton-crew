@@ -1,6 +1,8 @@
 import './style.css';
 import './round3.css';
 import './polish.css';
+import { portraitUrl } from './battle-art';
+import ferrymanUrl from './assets/hollow-sea/ferryman.webp';
 import { allocate, createCombat, ROOM_NAMES, seeded, step, SYSTEMS, type Combat, type Pirate, type System } from './combat';
 import { drawBattle, type Box } from './render';
 import { mountChart } from './chart-view';
@@ -54,7 +56,8 @@ export function createApp(env: AppEnv): AppHandle {
   const app = env.root;
   const doc = app.ownerDocument;
   const win = doc.defaultView!;
-  const isPortrait = env.isPortrait ?? (() => win.matchMedia('(orientation: portrait)').matches);
+  const phonePortrait = env.isPortrait ? null : win.matchMedia('(orientation: portrait) and (max-width: 600px) and (pointer: coarse) and (hover: none)');
+  const isPortrait = env.isPortrait ?? (() => phonePortrait!.matches);
   const isHidden = env.isHidden ?? (() => doc.hidden);
   const reducedMotion = env.reducedMotion ?? (() => win.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const newSeed = env.seed ?? (() => win.crypto.getRandomValues(new Uint32Array(1))[0]);
@@ -264,8 +267,12 @@ export function createApp(env: AppEnv): AppHandle {
   function showEncounter() {
     if (!run || modal) return;
     const visitId = run.activeVisit!.id;
-    const e = encounters[nodeAt(run.chart, run.currentNode)!.encounterId!];
-    overlay(`<p class="eyebrow">CAPTAIN’S DECISION</p><h2 id="dialog-title">${esc(e.title)}</h2><p class="story">${esc(e.text)}</p><div class="choices">${e.choices.map((ch, i) => `<button data-choice="${i}" class="choice" ${run!.gold + ch.gold < 0 ? 'disabled' : ''}><strong>${esc(ch.title)}</strong><small>${esc(ch.effect)}${run!.gold + ch.gold < 0 ? ' · Not enough gold' : ''}</small></button>`).join('')}</div>`);
+    const encounterId = nodeAt(run.chart, run.currentNode)!.encounterId!;
+    const e = encounters[encounterId];
+    const content = `<p class="eyebrow">CAPTAIN’S DECISION</p><h2 id="dialog-title">${esc(e.title)}</h2><p class="story">${esc(e.text)}</p><div class="choices">${e.choices.map((ch, i) => `<button data-choice="${i}" class="choice" ${run!.gold + ch.gold < 0 ? 'disabled' : ''}><strong>${esc(ch.title)}</strong><small>${esc(ch.effect)}${run!.gold + ch.gold < 0 ? ' · Not enough gold' : ''}</small></button>`).join('')}</div>`;
+    if (encounterId === 'widows-passage') {
+      overlay(`<div class="passage-art"><img src="${ferrymanUrl}" alt="A hooded ferryman raises a lantern from his boat."></div><div class="passage-story">${content}</div>`, undefined, 'widows-passage');
+    } else overlay(content);
     app.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach(b => b.addEventListener('click', () => {
       if (!run || !completeVisit(run, visitId, { kind: 'encounter', choice: Number(b.dataset.choice) })) return;
       closeModalSilently(); settleOnChart();
@@ -346,19 +353,29 @@ export function createApp(env: AppEnv): AppHandle {
     marks = crewMarks(run);
     const player = run.player, enemyShip = SHIPS[identities.enemy];
     app.innerHTML = header() + `<main class="battle-screen">
-      <div class="battle-status"><button id="battle-help" class="icon-button battle-help" aria-label="How to play">?</button><div class="ship-status"><span class="status-label">${emblemSvg(SHIPS.wayward.emblem, 12)} WAYWARD</span><span class="hull-bar"><i id="player-hull-bar"></i></span><b id="player-hull"></b><span class="ward-label" id="player-ward"></span></div><div class="time-label" id="battle-time">00:00</div><div class="ship-status enemy-status"><span class="status-label">${emblemSvg(enemyShip.emblem, 12)} ${enemyShip.label.replace(/^THE /, '')}</span><span class="hull-bar"><i id="enemy-hull-bar"></i></span><b id="enemy-hull"></b><span class="ward-label" id="enemy-ward"></span></div><button class="orders-button" id="boarding-orders" aria-haspopup="dialog">Crew orders</button><button class="resume" id="pause">Resume ▶</button></div>
+      <div class="battle-status"><div class="ship-status"><span class="status-label">${emblemSvg(SHIPS.wayward.emblem, 12)} WAYWARD</span><span class="hull-bar"><i id="player-hull-bar"></i></span><b id="player-hull"></b><span class="ward-label" id="player-ward"></span></div><div class="time-label" id="battle-time">00:00</div><div class="ship-status enemy-status"><span class="status-label">${emblemSvg(enemyShip.emblem, 12)} ${enemyShip.label.replace(/^THE /, '')}</span><span class="hull-bar"><i id="enemy-hull-bar"></i></span><b id="enemy-hull"></b><span class="ward-label" id="enemy-ward"></span></div></div>
       <div class="battlefield" id="battlefield"><canvas id="battle-canvas" aria-label="Side-on cutaway view of your ship on the left and the enemy ship on the right"></canvas><div id="room-controls"></div><div class="pause-banner" id="pause-banner" aria-hidden="true"><span>Ⅱ PAUSED</span></div></div>
-      <div class="command-strip"><p id="command-hint" aria-live="polite"><b id="hint-primary"></b><span id="hint-secondary"></span></p><span class="charge-badge" id="charge-badge"></span><span class="last-event" id="last-event"></span></div>
-      <div class="crew-roster" style="--crew-count:${player.crew.length}" aria-label="Crew">${player.crew.map((p, i) => `<button class="crew-card" data-crew="${esc(p.id)}" data-mark="${marks.get(p.id) ?? ''}" aria-pressed="false" style="--crew-color:${crewColors[i % 5]}"><span class="crew-swatch crew-mark">${markSvg(pirateMark(p.name, marks.get(p.id) ?? 'circle'), 20)}</span><span class="crew-name" id="crew-name-${i}"></span><span class="crew-trait" id="crew-trait-${i}"></span><span class="crew-location" id="crew-location-${i}"></span><span class="crew-vitals"><span class="crew-hp" id="crew-health-${i}"></span><span class="crew-morale" id="crew-morale-${i}"></span></span><span class="morale-track"><i id="morale-${i}"></i></span></button>`).join('')}</div>
+      <div class="command-strip"><p id="command-hint" aria-live="polite"><b id="hint-primary"></b><span id="hint-secondary"></span></p><span class="charge-badge" id="charge-badge"></span><span class="last-event" id="last-event"></span><button class="orders-button" id="boarding-orders" aria-haspopup="dialog">Crew orders</button><button class="resume" id="pause">Resume ▶</button></div>
+      <div class="crew-roster" style="--crew-count:${player.crew.length}" aria-label="Crew">${player.crew.map((p, i) => `<button class="crew-card" data-crew="${esc(p.id)}" data-mark="${marks.get(p.id) ?? ''}" aria-pressed="false" style="--crew-color:${crewColors[i % 5]}"><span class="crew-avatar" aria-hidden="true"><span class="crew-mark">${markSvg(pirateMark(p.name, marks.get(p.id) ?? 'circle'), 18)}</span></span><span class="crew-name" id="crew-name-${i}"></span><span class="crew-trait" id="crew-trait-${i}"></span><span class="crew-location" id="crew-location-${i}"></span><span class="crew-vitals"><span class="crew-hp" id="crew-health-${i}"></span><span class="crew-morale" id="crew-morale-${i}"></span></span><span class="morale-track"><i id="morale-${i}"></i></span></button>`).join('')}</div>
       <div class="power-rail"><div class="power-budget"><small>POWER</small><strong id="power-free">0<span>/6</span></strong></div>${SYSTEMS.map(s => `<div class="system" data-system="${s}"><button class="power-step" data-power="${s}" data-delta="-1" aria-label="Remove power from ${labels[s]}">−</button><button class="system-label" data-select-system="${s}" aria-label="${s === 'cannons' ? 'Aim cannons: select, then tap an enemy room' : `${labels[s]}: explain`}"><span class="sym">${symbols[s]}</span><strong><span class="long">${labels[s]}</span><span class="short">${shortLabels[s]}</span></strong><small id="system-detail-${s}"></small><span class="power-pips" id="pips-${s}"></span></button><button class="power-step" data-power="${s}" data-delta="1" aria-label="Add power to ${labels[s]}">+</button></div>`).join('')}</div>
       <section class="coach" id="coach" hidden aria-labelledby="coach-title" aria-live="polite"><div class="coach-text"><b id="coach-title"></b> <span id="coach-body"></span> <em id="coach-example"></em></div><div class="coach-actions"><button class="primary" id="coach-ok">Got it</button><button class="secondary" id="coach-skip">Skip tips</button></div></section></main>`;
     // Restored names are text, never markup.
+    const avatars = app.querySelectorAll<HTMLElement>('.crew-avatar');
     player.crew.forEach((p, i) => {
       const ties = tiesOf(run!, p.id), tags = `${ties.some(t => t.kind === 'bond') ? ' ∞' : ''}${ties.some(t => t.kind === 'grudge') ? ' ⚔' : ''}`;
       $(`#crew-name-${i}`)!.textContent = p.name; $(`#crew-trait-${i}`)!.textContent = p.trait + tags;
+      const avatar = avatars[i];
+      avatar.prepend(p.name.slice(0, 1));
+      const url = portraitUrl(p);
+      if (!url) return;
+      const image = doc.createElement('img');
+      image.alt = '';
+      image.draggable = false;
+      image.addEventListener('error', () => image.remove(), { once: true });
+      image.src = url;
+      avatar.appendChild(image);
     });
     bindHeader();
-    $('#battle-help')!.addEventListener('click', event => showHelp(event.currentTarget as HTMLElement));
     $('#pause')!.addEventListener('click', togglePause);
     $('#battlefield')!.addEventListener('click', e => { if ((e.target as HTMLElement).tagName !== 'BUTTON') { pause(); updateBattleUI(); } });
     app.querySelectorAll<HTMLButtonElement>('[data-crew]').forEach(b => b.addEventListener('click', () => act(c => selectCrew(c, ui, b.dataset.crew!))));
@@ -442,9 +459,16 @@ export function createApp(env: AppEnv): AppHandle {
     if (!battle.paused) ui.feedback = null;
     updateBattleUI();
   }
-  function roomClick(enemy: boolean, index: number) {
+  function roomClick(box: Box, event: MouseEvent, canvas: HTMLCanvasElement) {
     if (!battle || modal || battle.result) return;
-    tapRoom(battle, ui, enemy ? 'enemy' : 'player', index, features);
+    // Keyboard activation picks the first visible crew member. Pointer taps pick the closest.
+    const bounds = canvas.getBoundingClientRect();
+    let distance = Infinity, id: string | null = null;
+    for (const target of box.crewTargets) {
+      const d = event.detail ? Math.hypot(target.x + bounds.left - event.clientX, target.y + bounds.top - event.clientY) : 0;
+      if (d < distance) { distance = d; id = target.id; }
+    }
+    tapRoom(battle, ui, box.enemy ? 'enemy' : 'player', box.index, features, id);
     accumulated = 0; updateBattleUI(); draw();
   }
   function draw() {
@@ -457,11 +481,12 @@ export function createApp(env: AppEnv): AppHandle {
     if (key !== lastLayout || !controls.firstElementChild) {
       lastLayout = key;
       controls.innerHTML = boxes.map(b => `<button class="room-hit" data-room="${b.index}" data-enemy="${b.enemy}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px"></button>`).join('');
-      controls.querySelectorAll<HTMLButtonElement>('.room-hit').forEach(b => b.addEventListener('click', () => roomClick(b.dataset.enemy === 'true', Number(b.dataset.room))));
+      controls.querySelectorAll<HTMLButtonElement>('.room-hit').forEach((b, i) => b.addEventListener('click', event => roomClick(boxes[i], event, canvas)));
     }
     // Labels always describe the action a tap would take right now.
-    controls.querySelectorAll<HTMLButtonElement>('.room-hit').forEach(b => {
-      const label = roomLabel(battle!, ui, b.dataset.enemy === 'true' ? 'enemy' : 'player', Number(b.dataset.room));
+    controls.querySelectorAll<HTMLButtonElement>('.room-hit').forEach((b, i) => {
+      const box = boxes[i];
+      const label = roomLabel(battle!, ui, box.enemy ? 'enemy' : 'player', box.index, box.crewTargets[0]?.id ?? null);
       if (b.getAttribute('aria-label') !== label) b.setAttribute('aria-label', label);
     });
   }
@@ -578,11 +603,13 @@ export function createApp(env: AppEnv): AppHandle {
     // The visual curtain alone cannot block focused keyboard or assistive controls.
     app.inert = portrait;
     syncAudioLifecycle(); syncFireLoop();
+    doc.body.classList.toggle('rotate-phone', portrait);
     if (!portrait && landscapeFocus) {
       if (landscapeFocus.isConnected) landscapeFocus.focus({ preventScroll: true });
       landscapeFocus = null;
     }
   }
+  if (phonePortrait) on(phonePortrait, 'change', syncOrientation);
   on(win, 'resize', () => { syncOrientation(); lastLayout = ''; draw(); });
   on(win, 'orientationchange', () => { syncOrientation(); lastLayout = ''; draw(); });
   const rotate = doc.createElement('div'); rotate.className = 'rotate-overlay'; rotate.setAttribute('role', 'alert');
@@ -613,6 +640,6 @@ export function createApp(env: AppEnv): AppHandle {
     get screen() { return screen; }, get run() { return run; }, get battle() { return battle; }, get ui() { return ui; },
     get store() { return store; }, get coach() { return coach; }, get modal() { return modal; }, get audio() { return audio; },
     frame, syncOrientation,
-    dispose() { disposed = true; cancelFrame(frameId); listeners.abort(); disposeView(); rotate.remove(); audio.setLoop('fire', false); if (!env.audio) audio.dispose(); app.innerHTML = ''; app.inert = false; doc.body.classList.remove('in-battle'); },
+    dispose() { disposed = true; cancelFrame(frameId); listeners.abort(); disposeView(); rotate.remove(); audio.setLoop('fire', false); if (!env.audio) audio.dispose(); app.innerHTML = ''; app.inert = false; doc.body.classList.remove('in-battle', 'rotate-phone'); },
   };
 }

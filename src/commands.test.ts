@@ -11,6 +11,19 @@ function quiet() { const c = createCombat(makeShip(), false, () => .99); c.board
 const prompt = (c: Combat, ui: CommandUI) => { const p = commandPrompt(c, ui); return `${p.primary.text} | ${p.secondary}`; };
 
 describe('one command path for battlefield taps (#17)', () => {
+  it('uses the visible walker for inspection and keeps the empty origin unselectable', () => {
+    const c = quiet(), ui = createCommandUI();
+    moveCrewById(c, 'rook', 'player', 5);
+    run(c, 2.3);
+    expect(roomLabel(c, ui, 'player', 0, null)).toContain('information');
+    expect(tapRoom(c, ui, 'player', 0, features, null).kind).toBe('info');
+    expect(roomLabel(c, ui, 'player', 2, 'rook')).toContain('Select Rook');
+    expect(tapRoom(c, ui, 'player', 2, features, 'rook').kind).toBe('selected');
+    expect(ui.selectedId).toBe('rook');
+    expect(tapRoom(c, ui, 'player', 1, features, 'vesper').kind).toBe('ordered');
+    expect(c.player.crew[0].destination).toBe(1);
+  });
+
   it('a running tap only pauses: no order, no target change, no selection', () => {
     const c = quiet(), ui = createCommandUI(); c.paused = false; c.target = 2;
     const before = JSON.stringify(c.player.crew);
@@ -177,7 +190,11 @@ describe('visible boarding threats with the real enemy AI (#14)', () => {
     expect(tip.title).toBe('Boarders! A hook is on your Cannons.');
     expect(tip.body).toMatch(/captures a room in 3s and its system stops \(cannons stop charging\)/);
     expect(tip.example).toBe('Rook is already in Cannons: keep them there.');
-    c.player.crew[0].room = c.player.crew[0].destination = 5;
+    c.player.crew[0].destination = 5;
+    c.player.crew[0].travel = 1;
+    expect(hookTipText(c, hook!).example).toBe('Try: select Rook, then tap your Cannons.');
+    c.player.crew[0].travel = 0;
+    c.player.crew[0].room = 5;
     expect(hookTipText(c, hook!).example).toBe('Try: select Nell, then tap your Cannons.');
   });
 });
