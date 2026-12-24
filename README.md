@@ -6,18 +6,18 @@ A fantasy pirate, FTL-style real-time-with-pause roguelite for **landscape iPhon
 
 ## Play
 
-1. Open the game in a desktop browser, or hold your phone sideways. Choose a reachable stop on the chart and press **Sail**.
+1. Open the game in a desktop browser, or hold your phone sideways. Start a **New voyage** or **Continue** a saved one. Choose a reachable stop on the chart and press **Sail**.
 2. Battles start paused. Tap a pirate in the roster, then a friendly room to order movement. Orders execute after **Resume**. Crew automatically extinguish fires, seal breaches, then repair room systems. They cannot restore hull in combat.
-3. Tap **Cannons** on the bottom rail, then an enemy room to target it. Cannons automatically repeat fire when charged; the gold outline marks the target. You can also directly tap an enemy room while paused.
+3. Tap **Cannons** on the bottom rail, then an enemy room to target it. Cannons automatically repeat fire when charged; the gold outline marks the target. Tapping an enemy room without choosing Cannons lets you inspect it.
 4. Use **− / +** to distribute six power across Cannons, Ward-witch, Sails and Bilge pumps. Free power from one system before adding it elsewhere. Each system supports 0–3 power. The rail shows power pips; the command strip shows cannon charge.
 5. Click or tap the battlefield to pause, give orders, then press **Resume**. Desktop also supports Space when a button does not have focus. Switching tabs or turning a phone upright pauses combat. On desktop, resizing the window keeps your voyage running.
-6. Sink the enemy before your hull reaches zero. Battles pay gold; encounters offer repairs or morale. Complete all five stops to break the curse. Read your ship’s log, then sail again.
+6. Sink the enemy before your hull reaches zero. Battles pay gold; encounters offer repairs or morale. Defeat the Pale Sovereign to break the curse. Read your ship’s log, then sail again.
 
 **The crew:** Rook / Gunner reloads faster when stationed at Cannons. Nell / Mender extinguishes, seals, and repairs faster. Vesper / Witch-touched strengthens ward recharge when stationed at Ward-witch. Their roster shows morale (MRL), health (HP), and destination. Morale below 35 slows movement and work; fire can incapacitate crew. Crew recover health after a win.
 
 **The ship:** Green ward absorbs cannon damage and recharges after five seconds without a hit. Sails increase dodge chance. Lower-deck breaches admit water; pumps drain every room. Orange flames spread and hurt crew, rooms and hull; blue water slows crew and harms systems. Send crew to damaged rooms. Room health bars show system condition. Hull, gold and morale carry between battles; hazards and room damage clear between them.
 
-A typical battle lasts **3–5 active minutes**, excluding tactical pauses. The three text encounters each offer two choices. The first battle pays 35 gold; the tougher Pale Sovereign pays 65. A voyage is session-only: refreshing starts a new run. There is no audio.
+A typical battle lasts **3–5 active minutes**, excluding tactical pauses. The game saves your voyage in this browser. If you reload during combat, **Continue** restores the start of that battle, paused.
 
 ## Develop and verify
 
@@ -36,7 +36,7 @@ npm run preview
 
 The ship cutaways, room interiors, crew sprites, portraits and ferryman illustration come from two original paintings. For the source images, sprite dimensions and texture preparation command, see the [Hollow Sea artwork guide](art/README.md).
 
-Combat lives in `src/combat.ts`, independent of canvas/DOM. Vitest covers pause invariance, power limits, wards/dodge, crew movement/morale, reload/traits, flooding/pumps, spreading fire, crew damage control, enemy fire and battle outcomes. Twenty seeded first battles also check average pacing against the 180–300 second target. Rendering is in `src/render.ts`; voyage and touch controls are in `src/main.ts`. See [the short specification](docs/SPEC.md) and [validation record](docs/VALIDATION.md).
+Combat lives in `src/combat.ts`, independent of canvas/DOM. Vitest covers pause invariance, power limits, wards/dodge, crew movement/morale, reload/traits, flooding/pumps, spreading fire, crew damage control, enemy fire and battle outcomes. Twenty seeded first battles also check average pacing against the 180–300 second target. Rendering is in `src/render.ts`; voyage and touch controls are in `src/app.ts`. See [the short specification](docs/SPEC.md) and [validation record](docs/VALIDATION.md).
 
 ## GitHub Pages
 

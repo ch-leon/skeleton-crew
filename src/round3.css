@@ -110,6 +110,10 @@
 .command-strip #command-hint[data-tone="danger"]{color:#ffac91}
 .command-strip #command-hint[data-tone="error"]{color:#ffd77d}
 .last-event{flex:0 1 20%}
+/* Keep the highest priority instruction readable alongside 44px controls. */
+@media(max-width:900px),(max-height:470px){
+  #hint-secondary{display:none}
+}
 @media(max-width:1100px){
   .battle-screen{--rail-h:91px}
   .last-event{display:none}
@@ -130,12 +134,14 @@
   .power-pips i{height:6px}
   .crew-card{padding:2px 6px;column-gap:5px}
   .crew-card .crew-location{line-height:10px}
-  .command-strip #command-hint{font-size:10px}
+  .command-strip #command-hint{font-size:10px;line-height:1.25}
+  .coach[data-dock="crew"]{font-size:10px;line-height:1.25;padding-block:0}
+  .crew-roster .crew-card{min-width:0;flex:1 1 0}
 }
 @media(max-height:374px) and (orientation:landscape){
   .battle-screen{--rail-h:51px}
 }
-@media(max-width:600px) and ((min-height:471px) or (pointer:fine)){
+@media(max-width:600px) and (min-height:471px){
   .battle-screen{--rail-h:134px}
   .crew-roster .crew-card{flex:1 1 0;min-width:0;padding:4px;gap:3px;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto auto auto auto}
   .crew-avatar{grid-row:1/3;width:24px;height:28px}
@@ -150,6 +156,8 @@
   .crew-roster:is([style*="--crew-count:4"],[style*="--crew-count:5"]) .crew-trait{display:none}
   .crew-card .crew-location{max-width:100%}
   .coach{display:block;font-size:12px}
+  .coach[data-dock="crew"]:not([hidden]){display:flex;gap:6px;padding:3px 6px;font-size:11px;line-height:1.2}
+  .coach[data-dock="crew"] .coach-actions{flex-direction:column;gap:2px;margin:0}
   .coach-actions{margin-top:4px}
   .coach-actions button{padding:6px 10px}
   .port-r2 .port-details{overflow-y:auto}

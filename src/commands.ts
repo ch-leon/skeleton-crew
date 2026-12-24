@@ -66,7 +66,7 @@ export function roomInfo(c: Combat, ship: ShipId, index: number): string {
 
 export function systemInfo(c: Combat, system: Exclude<System, 'cannons'>): string {
   const n = c.player.power[system];
-  if (system === 'ward') return `Ward-witch: absorbs hits before the hull (${Math.floor(c.player.ward)}/${c.modifiers.wardCapacity} now) and recharges after 5s without a hit. More power recharges faster.`;
+  if (system === 'ward') return `Ward-witch (${Math.floor(c.player.ward)}/${c.modifiers.wardCapacity}) absorbs hits. Recharges after 5s without a hit, faster with more power.`;
   if (system === 'sails') return `Sails: each power adds 5% chance to dodge a broadside (${n * 5}% now). Damage and capture reduce it.`;
   return `Bilge pumps: each power drains flood water from every room (${n === 0 ? 'offline' : `${n} power`}). Flooding slows crew and damages rooms.`;
 }

@@ -190,7 +190,11 @@ describe('visible boarding threats with the real enemy AI (#14)', () => {
     expect(tip.title).toBe('Boarders! A hook is on your Cannons.');
     expect(tip.body).toMatch(/captures a room in 3s and its system stops \(cannons stop charging\)/);
     expect(tip.example).toBe('Rook is already in Cannons: keep them there.');
-    c.player.crew[0].room = c.player.crew[0].destination = 5;
+    c.player.crew[0].destination = 5;
+    c.player.crew[0].travel = 1;
+    expect(hookTipText(c, hook!).example).toBe('Try: select Rook, then tap your Cannons.');
+    c.player.crew[0].travel = 0;
+    c.player.crew[0].room = 5;
     expect(hookTipText(c, hook!).example).toBe('Try: select Nell, then tap your Cannons.');
   });
 });
