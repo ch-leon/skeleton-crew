@@ -5,6 +5,7 @@
  */
 import { ROOM_NAMES, SPECIALIST, SYSTEM_ROOM, systemOutput, type Combat, type Pirate, type System, type SystemModifier, type SystemOutput, type SystemProblem } from './combat';
 import { engaged, stationary } from './boarding';
+import { roomDistance } from './movement';
 
 export interface Readout {
   /** The effective value, such as "12.8s" or "4.5%"; "OFF" when the system does nothing. */
@@ -42,14 +43,13 @@ export function systemReadout(c: Combat, system: System): Readout {
 }
 
 const atHome = (p: Pirate) => p.health > 0 && p.shipId === 'player' && p.transit?.phase !== 'crossing';
-const distance = (a: number, b: number) => Math.abs(a % 3 - b % 3) + Math.abs(Math.floor(a / 3) - Math.floor(b / 3));
 /** Pirates who could be sent to a room: its own specialist, then anyone not manning a station, then the nearest. */
 function helpers(c: Combat, system: System): Pirate[] {
   const index = SYSTEM_ROOM[system];
   const manning = new Set((Object.keys(SPECIALIST) as System[]).map(s => systemOutput(c, c.player, s).specialist));
   const rank = (p: Pirate) => p.trait === SPECIALIST[system]?.trait ? 0 : manning.has(p) ? 2 : 1;
   return c.player.crew.filter(p => atHome(p) && !p.transit)
-    .sort((a, b) => rank(a) - rank(b) || distance(a.room, index) - distance(b.room, index) || (a.id < b.id ? -1 : 1));
+    .sort((a, b) => rank(a) - rank(b) || roomDistance(a.room, index) - roomDistance(b.room, index) || (a.id < b.id ? -1 : 1));
 }
 const boarderIn = (c: Combat, index: number) => c.enemy.crew.find(p => p.health > 0 && p.shipId === 'player' && p.room === index && p.transit?.phase !== 'crossing');
 /** Someone already dealing with this room, otherwise someone to send there; null when nobody can go. */

@@ -4,12 +4,15 @@
  */
 import { incomingBroadside, ROOM_NAMES, type Combat, type Pirate } from './combat';
 import { BOARDING } from './boarding';
+import { roomDistance } from './movement';
 
 export type ThreatKind = 'hook' | 'crossing' | 'boarder' | 'capturing' | 'captured' | 'aimed';
 export interface Threat {
   kind: ThreatKind; room: number; attacker: string; seconds: number;
   /** Aimed broadsides only: why the shot is waiting, and who is bracing the room or on the way. */
   held?: 'captured' | 'unpowered'; bracer?: string; runner?: string;
+  /** Boarders only: walking through on their way out, so they start no capture here. */
+  passing?: boolean;
 }
 const SEVERITY: Record<ThreatKind, number> = { captured: 0, capturing: 1, boarder: 2, crossing: 3, hook: 4, aimed: 5 };
 /** What stops working when a room is captured, and in plain words. */
@@ -30,10 +33,10 @@ export function playerThreats(c: Combat): Threat[] {
   c.boarding.capture.player.forEach((capture, room) => {
     const boarders = c.enemy.crew.filter(p => onPlayerShip(p) && p.room === room);
     if (!boarders.length) return;
-    const attacker = boarders[0].name;
+    const staying = boarders.find(p => p.travel === 0), attacker = (staying ?? boarders[0]).name;
     if (capture.captured) threats.push({ kind: 'captured', room, attacker, seconds: 0 });
     else if (capture.progress > 0) threats.push({ kind: 'capturing', room, attacker, seconds: Math.max(0, BOARDING.capture - capture.progress) });
-    else threats.push({ kind: 'boarder', room, attacker, seconds: 0 });
+    else threats.push({ kind: 'boarder', room, attacker, seconds: 0, ...(staying ? {} : { passing: true }) });
   });
   const shot = incomingBroadside(c);
   const runner = shot && c.player.crew.find(p => p.health > 0 && p.shipId === 'player' && !p.transit && p.travel > 0 && p.destination === shot.room);
@@ -46,11 +49,11 @@ export function playerThreats(c: Combat): Threat[] {
 }
 const onPlayerShip = (p: Pirate) => p.health > 0 && p.shipId === 'player' && p.transit?.phase !== 'crossing';
 
-/** Identity of the current set of threats; a change means a new urgent alert. */
-export function threatKey(threats: Threat[]): string { return threats.map(t => `${t.kind}:${t.room}:${t.attacker}`).join('|'); }
+/** Identity of the current set of threats; a change means a new urgent alert. A boarder on their way out is not one, room after room. */
+export function threatKey(threats: Threat[]): string { return threats.filter(t => !t.passing).map(t => `${t.kind}:${t.room}:${t.attacker}`).join('|'); }
 export function isNewAlert(previousKey: string, threats: Threat[]): boolean {
   const before = new Set(previousKey ? previousKey.split('|') : []);
-  return threats.some(t => !before.has(`${t.kind}:${t.room}:${t.attacker}`));
+  return threats.some(t => !t.passing && !before.has(`${t.kind}:${t.room}:${t.attacker}`));
 }
 
 /** Whole seconds keep the live region from re-announcing ten times a second. */
@@ -60,7 +63,7 @@ export function threatText(t: Threat): string {
   switch (t.kind) {
     case 'hook': return `⚠ Enemy hook on your ${room} · boarder lands in ${t.seconds.toFixed(1)}s. Send crew to ${room}.`;
     case 'crossing': return `⚠ ${t.attacker} crossing to your ${room} · lands in ${t.seconds.toFixed(1)}s. Send crew to ${room}.`;
-    case 'boarder': return `⚠ ${t.attacker} is fighting in your ${room}. Keep crew there or it will be captured.`;
+    case 'boarder': return t.passing ? `⚠ ${t.attacker} is passing through your ${room}.` : `⚠ ${t.attacker} is fighting in your ${room}. Keep crew there or it will be captured.`;
     case 'capturing': return `⚠ ${t.attacker} capturing your ${room} · ${t.seconds.toFixed(1)}s left. Send crew to ${room} now.`;
     case 'captured': return `⚠ ${room} captured: ${ROOM_SYSTEM_EFFECT[t.room]}. Send crew to defeat ${t.attacker}; control returns when no boarder remains.`;
     case 'aimed':
@@ -86,9 +89,8 @@ export function firstVisibleHook(c: Combat): Threat | null {
 }
 /** Nearest conscious home pirate who could answer a threat in `room` (stable ID tie-break). */
 export function suggestedDefender(c: Combat, room: number): Pirate | null {
-  const distance = (a: number, b: number) => Math.abs(a % 3 - b % 3) + Math.abs(Math.floor(a / 3) - Math.floor(b / 3));
   return c.player.crew.filter(p => p.health > 0 && p.shipId === 'player' && !p.transit)
-    .sort((a, b) => distance(a.room, room) - distance(b.room, room) || (a.id < b.id ? -1 : 1))[0] ?? null;
+    .sort((a, b) => roomDistance(a.room, room) - roomDistance(b.room, room) || (a.id < b.id ? -1 : 1))[0] ?? null;
 }
 export function hookTipText(c: Combat, t: Threat): { title: string; body: string; example: string } {
   const room = ROOM_NAMES[t.room], defender = suggestedDefender(c, t.room);

@@ -4,6 +4,7 @@ import { popupMotion, progress, shakeOffset, type Burst, type Popup, type VfxSta
 import { BOARDING, allCrew, occupants, type ShipId } from './boarding';
 import { drawFlameArt, drawSeaArt, drawShipArt } from './battle-art';
 import { aimThreshold, clamp, incomingBroadside, ROOM_NAMES, type Combat, type Effect, type Pirate, type Room } from './combat';
+import { arrivalSeconds, walking } from './movement';
 import { crewColor, drawCrew } from './render-crew';
 import { playerThreats, threatBadge, type Threat } from './threats';
 
@@ -290,6 +291,11 @@ function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefine
     ctx.textAlign = 'right'; ctx.font = 'bold 9px ui-monospace, monospace';
     lettering(ctx, '+' + hidden, labelRight, b.y + 11, '#f7d6a0');
     labelRight -= 15;
+  }
+  if (selected && walking(selected) && selected.shipId === ship && selected.destination === b.index) {
+    ctx.textAlign = 'right'; ctx.font = 'bold 9px ui-monospace, monospace';
+    lettering(ctx, `${arrivalSeconds(c[ship].rooms, selected).toFixed(1)}s`, labelRight, b.y + 11, crewColor(c, selected));
+    labelRight -= 25;
   }
   ctx.textAlign = 'left'; ctx.font = 'bold ' + size + 'px ui-monospace, monospace';
   lettering(ctx, ROOM_NAMES[b.index], b.x + 5, b.y + size + 1, targeted ? '#ffe09b' : '#f0ecd7', labelRight - b.x - 7);

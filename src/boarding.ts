@@ -1,4 +1,5 @@
 import type { Combat, Pirate, Ship } from './combat';
+import { stand, walk, walkTo } from './movement';
 export type Faction = 'player' | 'enemy';
 export type ShipId = Faction;
 export type CommandMode = 'inspect' | 'move' | 'aim' | 'board' | 'retreat';
@@ -33,22 +34,19 @@ function release(c: Combat, p: Pirate) {
   hook.queue = hook.queue.filter(id => id !== p.id);
   p.transit = null;
 }
+/** An incapacitated pirate drops any order and lies in the room they had reached. */
+export function fall(c: Combat, p: Pirate) { release(c, p); stand(p); }
 export function cancelBoard(c: Combat, id: string): OrderResult {
   const p = find(c, id), result = validate(c, p); if (!result.ok || !p) return result;
-  release(c, p); p.destination = p.room; p.travel = 0; return yes;
-}
-function travel(p: Pirate, room: number) {
-  const distance = Math.abs(p.room % 3 - room % 3) + Math.abs(Math.floor(p.room / 3) - Math.floor(room / 3));
-  p.destination = room; p.travel = distance * 1.2;
+  release(c, p); stand(p); return yes;
 }
 export function moveCrewById(c: Combat, id: string, shipId: ShipId, room: number): OrderResult {
   const p = find(c, id), result = validate(c, p); if (!result.ok || !p) return result;
   if (!Number.isInteger(room) || room < 0 || room > 5 || p.shipId !== shipId) return no('Room unavailable');
-  release(c, p); travel(p, room); return yes;
+  release(c, p); walkTo(c[shipId].rooms, p, room); return yes;
 }
 function queue(c: Combat, p: Pirate, room: number, retreat: boolean): OrderResult {
-  release(c, p);
-  p.destination = p.room; p.travel = 0;
+  release(c, p); stand(p);
   p.transit = { originShip: p.shipId, originRoom: 4, destinationShip: retreat ? p.faction : p.faction === 'player' ? 'enemy' : 'player', destinationRoom: room, phase: 'queued', remaining: 0, retreat };
   c.boarding.hooks[p.faction].queue.push(p.id);
   c.events.push(`${p.name}: ${retreat ? 'retreat queued' : `boarding ${roomName(room)}`}.`);
@@ -88,28 +86,23 @@ export function stepBoarding(c: Combat, dt: number) {
     if (!hook.active) {
       hook.queue = hook.queue.filter(id => { const p = find(c, id); return !!p?.transit && conscious(p); });
       const id = hook.queue.find(id => find(c, id)!.transit!.retreat) ?? (hook.cooldown === 0 ? hook.queue[0] : undefined);
-      if (id) { const p = find(c, id)!; hook.queue = hook.queue.filter(q => q !== id); hook.active = id; p.transit!.phase = 'staging'; travel(p, 4); }
+      if (id) { const p = find(c, id)!; hook.queue = hook.queue.filter(q => q !== id); hook.active = id; p.transit!.phase = 'staging'; walkTo(c[p.shipId].rooms, p, 4); }
     }
   }
   for (const p of allCrew(c)) {
     const t = p.transit;
-    if (!conscious(p)) { if (t && t.phase !== 'crossing') release(c, p); continue; }
+    if (!conscious(p)) { if (t?.phase !== 'crossing') fall(c, p); continue; }
     if (t?.phase === 'crossing') {
       t.remaining = Math.max(0, t.remaining - dt);
       if (t.remaining < 1e-8) {
-        p.shipId = t.destinationShip; p.room = p.destination = t.destinationRoom; p.travel = 0;
+        p.shipId = t.destinationShip; p.room = t.destinationRoom; stand(p);
         if (!t.retreat) c.boarding.hooks[p.faction].cooldown = BOARDING.cooldown;
         c.events.push(`${p.name} arrived at ${p.shipId} ${roomName(p.room)}.`); release(c, p);
       }
       continue;
     }
-    if (p.travel > 0) {
-      const water = c[p.shipId].rooms[p.room].water;
-      p.travel = Math.max(0, p.travel - dt * (p.morale < 35 ? .6 : 1) * (1 - water * .55));
-      if (p.travel < 1e-8) { p.travel = 0; p.room = p.destination; }
-      continue;
-    }
-    if (t && !t.retreat && p.faction === 'enemy' && !occupants(c, 'enemy').some(q => q !== p && q.faction === 'enemy' && conscious(q) && !q.transit)) { release(c, p); p.travel = 0; p.destination = p.room; continue; }
+    if (p.travel > 0) { walk(c[p.shipId].rooms, p, dt); continue; }
+    if (t && !t.retreat && p.faction === 'enemy' && !occupants(c, 'enemy').some(q => q !== p && q.faction === 'enemy' && conscious(q) && !q.transit)) { release(c, p); stand(p); continue; }
     if (t?.phase === 'staging') {
       t.phase = t.retreat ? 'crossing' : 'attachment'; t.remaining = t.retreat ? BOARDING.cross : BOARDING.attach;
       c.events.push(`${p.name}: ${t.retreat ? 'return crossing' : `hook attaching to ${roomName(t.destinationRoom)} (2s)`}.`);
@@ -131,7 +124,7 @@ export function melee(c: Combat, dt: number) {
   }
   for (const [p, value] of damage) {
     p.health = Math.max(0, p.health - value);
-    if (p.health === 0 && p.transit) { release(c, p); p.travel = 0; p.destination = p.room; }
+    if (p.health === 0) fall(c, p);
   }
 }
 export function updateCapture(c: Combat, dt: number) {
@@ -146,7 +139,7 @@ export function updateCapture(c: Combat, dt: number) {
 }
 export function finalizeBoarding(c: Combat): string | null {
   if (c.result !== 'win' || c.boarding.finalized) return null;
-  for (const p of allCrew(c)) { p.transit = null; p.travel = 0; p.shipId = p.faction; p.room = p.destination = 4; }
+  for (const p of allCrew(c)) { p.transit = null; p.shipId = p.faction; p.room = 4; stand(p); }
   const enabled = c.boarding.aiEnabled; c.boarding = createBoarding(); c.boarding.aiEnabled = enabled; c.boarding.finalized = true;
   const summary = 'Victory rescue: all owned pirates returned to player Cargo hold.';
   c.events.push(summary); return summary;

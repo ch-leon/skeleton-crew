@@ -63,7 +63,7 @@ describe('battlefield crew', () => {
     c.paused = true;
     const { boxes, sprites } = frame(c);
     const rook = sprites.find(p => p.id === 'rook')!;
-    expect(c.player.crew[0].room).toBe(0);
+    expect(c.player.crew[0].room).toBe(1);
     expect(rook.x).toBeGreaterThan(boxes[2].x);
     expect(boxes[2].crewTargets?.map(hit => hit.id)).toEqual(['rook']);
     expect(boxes[0].crewTargets).toEqual([]);
@@ -91,7 +91,8 @@ describe('battlefield crew', () => {
     expect(firstStep.x).toBeGreaterThan(before.x - 24);
     advance(c, 34);
     const arrived = frame(c);
-    const room = order === 'cancel' ? 0 : 1;
+    // Both leave Rook in Ward-witch, the last room reached (#46).
+    const room = 1;
     expect(c.player.crew[0].room).toBe(room);
     expect(arrived.boxes[room].crewTargets.map(p => p.id)).toContain('rook');
   });
@@ -113,7 +114,7 @@ describe('battlefield crew', () => {
     const halfway = frame(c);
     const rook = halfway.sprites.filter(p => p.id === 'rook');
     expect(rook).toHaveLength(1);
-    expect(c.player.crew[0].room).toBe(0);
+    expect(c.player.crew[0].room).toBe(1);
     expect(rook[0].x).toBeGreaterThan(halfway.boxes[1].x);
     expect(rook[0].x).toBeLessThan(halfway.boxes[2].x);
     c.paused = true;
@@ -194,6 +195,47 @@ it('keeps flames on their burning deck and freezes their flicker on tactical pau
   c.player.rooms[0].fire = 0;
   frame(c);
   expect(flames).not.toHaveBeenCalled();
+});
+
+describe('walking room by room (#46)', () => {
+  /** Rook walks Cannons to Quarters with five crew aboard; one frame per tick. */
+  function walkers(reducedMotion: boolean, selected: string | null = 'rook') {
+    const c = battle(); c.player.crew.push({ ...c.player.crew[0], id: 'r1', name: 'Moss' }, { ...c.player.crew[1], id: 'r2', name: 'Tarn' });
+    moveCrewById(c, 'rook', 'player', 5);
+    const draw = () => {
+      const texts: string[] = [], points: { x: number; y: number }[] = [], noop = () => {}, at = (x: number, y: number) => points.push({ x, y });
+      const ctx = new Proxy({ fillText: (t: string) => texts.push(t), moveTo: at, lineTo: at, measureText: (t: string) => ({ width: t.length * 6 }), createLinearGradient: () => ({ addColorStop: noop }) }, { get: (o, k) => Reflect.get(o, k) ?? noop });
+      sprites.length = 0;
+      const boxes = drawBattle({ getBoundingClientRect: () => ({ width: 844, height: 160 }), getContext: () => ctx } as unknown as HTMLCanvasElement, c, selected, false, c.elapsed, { reducedMotion });
+      return { boxes, texts, points, rook: sprites.find(p => p.id === 'rook')! };
+    };
+    return { c, draw };
+  }
+  it('slides without a jump, one step at a time', () => {
+    const { c, draw } = walkers(false); let last = draw().rook; const { boxes } = draw();
+    for (let i = 0; i < 36; i++) {
+      advance(c, 1); const { rook } = draw();
+      expect(Math.abs(rook.x - last.x) + Math.abs(rook.feetY - last.feetY)).toBeLessThan(boxes[0].w / 4); expect(rook).not.toEqual(last); last = rook;
+    }
+    expect(c.player.crew[0].room).toBe(5); expect(last.x).toBeGreaterThan(boxes[5].x); expect(last.feetY).toBeGreaterThan(boxes[5].y);
+  });
+  it('with reduced motion, stands in each room in turn and nowhere between', () => {
+    const { c, draw } = walkers(true), places = new Set<string>();
+    for (let i = 0; i < 37; i++) {
+      const { rook, boxes } = draw(), b = boxes[c.player.crew[0].room];
+      expect(rook.x).toBeGreaterThan(b.x); expect(rook.x).toBeLessThan(b.x + b.w); expect(rook.feetY).toBeLessThanOrEqual(b.y + b.h); expect(b.crewTargets.map(t => t.id)).toContain('rook');
+      places.add(`${rook.x},${Math.round(b.y)}`); advance(c, 1);
+    }
+    expect(places.size).toBe(4);
+  });
+  it.each([false, true])('shows the selected pirate’s way and arrival time with five crew (reduced motion: %s)', reduced => {
+    const { c, draw } = walkers(reduced), first = draw();
+    expect(first.texts).toContain('3.6s'); expect(first.texts).toEqual(expect.arrayContaining(['Ward-witch', 'Sails', 'Quarters']));
+    const floor = (room: number) => first.points.some(p => { const b = first.boxes[room]; return p.x > b.x + 4 && p.x < b.x + b.w - 4 && Math.abs(p.y - (b.y + b.h - 8)) < .01; });
+    expect([1, 2, 5].map(floor)).toEqual([true, true, true]); expect([3, 4].map(floor)).toEqual([false, false]);
+    advance(c, 24); expect(draw().texts).toContain('1.2s'); advance(c, 12); expect(draw().texts.some(t => /^\d\.\ds$/.test(t))).toBe(false);
+  });
+  it('shows no route for anyone who is not selected', () => { expect(walkers(false, 'nell').draw().texts).not.toContain('3.6s'); });
 });
 
 describe('incoming broadside marker (#43)', () => {

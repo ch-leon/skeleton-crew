@@ -164,7 +164,7 @@ describe('causes and fixes (#44)', () => {
   });
 });
 
-describe('combat results are unchanged (#44)', () => {
+describe('combat results change only on purpose (#44)', () => {
   const hash = (text: string) => { let h = 0x811c9dc5; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193); return (h >>> 0).toString(16); };
   /** A scripted battle with walks, boarding, power changes, fire, flooding and damage on both ships. */
   function fingerprint(seed: number, boss: boolean) {
@@ -183,16 +183,19 @@ describe('combat results are unchanged (#44)', () => {
     const { player, enemy, boarding, elapsed, result, incoming } = c;
     return `${result} ${elapsed.toFixed(1)} ${hash(JSON.stringify({ player, enemy, boarding, elapsed, result, incoming }))}`;
   }
-  // Recorded on main before #44, when each rule computed its own output. The hash covers every bit of the
-  // final state. An intended balance change should re-record these; a display change never should.
+  // The hash covers every bit of the final state. An intended balance change should re-record these; a
+  // display change never should. Recorded on main before #44 (each rule computed its own output), and again
+  // for #46: crew now walk room by room, so they meet the hazards and fights on the way, keep completed steps
+  // when redirected, and stop where they are when they fall. Seed 3 now wins at 203.5 s instead of 208.3 s; the
+  // others still run the full 300 s. Policy-level effect: docs/BENCHMARK.md.
   it.each([
-    [1, false, 'null 300.0 c0b1ce43'],
-    [2, false, 'null 300.0 7851482f'],
-    [3, false, 'win 208.3 dca0ece9'],
-    [4, false, 'null 300.0 233cc4e1'],
-    [5, true, 'null 300.0 87ec979f'],
-    [6, true, 'null 300.0 550b59f6'],
-    [7, true, 'null 300.0 f336351e'],
-    [8, true, 'null 300.0 d806a295'],
+    [1, false, 'null 300.0 dc98991b'],
+    [2, false, 'null 300.0 d9cd2047'],
+    [3, false, 'win 203.5 f8bd2098'],
+    [4, false, 'null 300.0 a334d7e6'],
+    [5, true, 'null 300.0 4db182b2'],
+    [6, true, 'null 300.0 5d201c75'],
+    [7, true, 'null 300.0 c3d33603'],
+    [8, true, 'null 300.0 8ce14f58'],
   ] as [number, boolean, string][])('seed %i, boss %s', (seed, boss, expected) => { expect(fingerprint(seed, boss)).toBe(expected); });
 });

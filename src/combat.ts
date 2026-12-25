@@ -1,12 +1,15 @@
-import { BOARDING, allCrew, createBoarding, occupants, engaged, stationary, stepBoarding, melee, updateCapture, finalizeBoarding, shipId, type Faction, type ShipId, type Transit, type BoardingState } from './boarding';
+import { BOARDING, allCrew, createBoarding, fall, occupants, engaged, stationary, stepBoarding, melee, updateCapture, finalizeBoarding, shipId, type Faction, type ShipId, type Transit, type BoardingState } from './boarding';
 export { queueBoard, queueRetreat, moveCrewById, stepBoarding, finalizeBoarding, occupants } from './boarding';
 import { beginCues, emitCue, sweepCues } from './cues';
+import { stand, walkTo } from './movement';
 export type System = 'cannons' | 'ward' | 'sails' | 'pumps';
 export type Trait = 'Gunner' | 'Mender' | 'Witch-touched' | 'None';
 export const SYSTEMS: System[] = ['cannons', 'ward', 'sails', 'pumps'];
 export const ROOM_NAMES = ['Cannons', 'Ward-witch', 'Sails', 'Bilge pumps', 'Cargo hold', 'Quarters'];
 export interface Room { health: number; fire: number; water: number; breach: number }
 export interface Pirate { id: string; faction: Faction; shipId: ShipId; transit: Transit | null; name: string; trait: Trait; room: number; destination: number; travel: number; morale: number; health: number;
+  /** Rooms still to enter on this walk, in order (#46). Absent while standing still. */
+  route?: number[];
   /** A station the captain gave them for this voyage (#45); absent means their `homeStation`. */
   post?: number }
 export interface Ship { hull: number; maxHull: number; ward: number; charge: number; hitAgo: number; power: Record<System, number>; rooms: Room[]; crew: Pirate[] }
@@ -50,7 +53,7 @@ export function createCombat(player: Ship, ghost = false, rng = Math.random, mod
   player.rooms = makeShip().rooms; player.ward = modifiers.wardCapacity; player.charge = 0; player.hitAgo = 9;
   // Each battle opens with every owned pirate back at its post: the home station (#13), or a room given in Crew orders (#45). The
   // end-of-battle rescue still lands everyone in Cargo hold; this runs once, on entry.
-  for (const p of player.crew) { p.room = p.destination = postOf(p); p.travel = 0; p.shipId = 'player'; p.faction = 'player'; p.transit = null; }
+  for (const p of player.crew) { p.room = postOf(p); stand(p); p.shipId = 'player'; p.faction = 'player'; p.transit = null; }
   if (!legalPower(player.power)) player.power = { ...DEFAULT_POWER };
   const c: Combat = { boarding: createBoarding(), modifiers: { ...modifiers, weapon: { ...modifiers.weapon } }, player, enemy, paused: true, elapsed: 0, target: 0, ghost, result: null, events: ['All hands to stations. Choose a target, then resume.'], effects: [], rng, spreadClock: 0, incoming: null };
   beginCues(c);
@@ -65,9 +68,7 @@ export function moraleRate(p: Pirate) { return p.morale < 35 ? 0.6 : 1; }
 export function moveCrew(ship: Ship, index: number, room: number) {
   const p = ship.crew[index];
   if (!p || p.health <= 0 || p.shipId !== p.faction || p.transit || !Number.isInteger(room) || room < 0 || room >= 6) return;
-  if (p.room === room) { p.destination = room; p.travel = 0; return; }
-  const distance = Math.abs(p.room % 3 - room % 3) + Math.abs(Math.floor(p.room / 3) - Math.floor(room / 3));
-  p.destination = room; p.travel = distance * 1.2;
+  walkTo(ship.rooms, p, room);
 }
 export function efficiency(ship: Ship, index: number) { const r = ship.rooms[index]; return Math.max(.3, r.health / 100 * (1 - r.water * .65)); }
 export const SYSTEM_ROOM: Readonly<Record<System, number>> = { cannons: 0, ward: 1, sails: 2, pumps: 3 };
@@ -196,11 +197,7 @@ function crewWork(c: Combat, dt: number, fightingCrew: Set<Pirate>) {
     const healthRate = r.fire > .05 ? -r.fire * 2.5 : r.water > .7 ? -.3 : fighting ? 0 : .15;
     p.health = clamp(p.health + healthRate * dt, 0, 100);
     p.morale = clamp(p.morale - (r.fire > .1 || r.water > .6 ? .25 : 0) * dt, 0, 100);
-    if (p.health <= 0 && p.transit) {
-      const hook = c.boarding.hooks[p.faction];
-      if (hook.active === p.id) hook.active = null;
-      hook.queue = hook.queue.filter(id => id !== p.id); p.transit = null; p.travel = 0; p.destination = p.room;
-    }
+    if (p.health <= 0) fall(c, p);
   }
 }
 function settle(c: Combat) {
