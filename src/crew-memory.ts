@@ -96,12 +96,15 @@ export function remember(run: RunState, id: string, kind: MemoryKind, withId?: s
 }
 
 // ---- recording voyage events ---------------------------------------------------
-export function recordEncounter(run: RunState, choice: { gold: number; hull: number; morale: number }) {
-  for (const p of run.player.crew) {
-    if (choice.morale < 0) remember(run, p.id, choice.gold > 0 ? 'unpaid' : 'harsh');
-    else if (choice.hull < 0) remember(run, p.id, 'harsh');
-    else if (choice.morale > 0) remember(run, p.id, 'heartened');
-  }
+type EncounterDeal = { gold: number; hull: number; morale: number };
+/** How the whole crew will remember an encounter choice, if at all. */
+export function encounterMemory(choice: EncounterDeal): MemoryKind | null {
+  if (choice.morale < 0) return choice.gold > 0 ? 'unpaid' : 'harsh';
+  return choice.hull < 0 ? 'harsh' : choice.morale > 0 ? 'heartened' : null;
+}
+export function recordEncounter(run: RunState, choice: EncounterDeal) {
+  const kind = encounterMemory(choice);
+  if (kind) for (const p of run.player.crew) remember(run, p.id, kind);
 }
 export function recordFogContact(run: RunState) { for (const p of run.player.crew) remember(run, p.id, 'harsh'); }
 export function recordLowMorale(run: RunState) { for (const p of run.player.crew) if (p.morale < 35) remember(run, p.id, 'low-morale'); }

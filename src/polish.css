@@ -98,3 +98,30 @@
 
 /* ---- reduced motion: static equivalents (the canvas draws its own static cues) ---- */
 @media(prefers-reduced-motion:reduce){.mutiny-risk[data-level="mutinous"]{animation:none;box-shadow:0 0 0 2px #ff8a7355}}
+
+/* ---- encounter answers (#48): the story scrolls, the answers never move ---- */
+.encounter .modal{display:flex;flex-direction:column}
+.encounter-text{flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
+.encounter .choices{flex:none}
+.choice.special{border:2px solid var(--brass);background:#26382f}
+.choice .choice-reason{display:block;font:700 11px var(--mono);color:#f0dba5;margin-bottom:6px;overflow-wrap:anywhere}
+.encounter .choice strong{overflow-wrap:anywhere}
+.widows-passage .modal{display:grid;grid-template-rows:minmax(0,1fr)}
+.widows-passage .passage-story{display:flex;flex-direction:column;justify-content:center;min-height:0}
+@media(orientation:landscape){
+.encounter .choices[data-count="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+.encounter:not(.widows-passage) .modal:has([data-count="3"]){width:min(720px,100%)}
+}
+@media(max-height:470px) and (orientation:landscape){
+.encounter .choices{gap:8px;margin-top:10px}
+.encounter .choice{padding:8px 10px}
+.encounter .choice small{font-size:10px;line-height:1.4;margin-top:5px}
+.choice .choice-reason{font-size:10px;margin-bottom:4px}
+}
+@media(max-height:374px) and (orientation:landscape){
+.encounter:not(.widows-passage) .modal{padding:14px 18px}
+.passage-story{padding:12px}
+}
+@media(max-width:600px) and (min-height:471px){
+.widows-passage .modal{grid-template-rows:auto minmax(0,1fr)}
+}

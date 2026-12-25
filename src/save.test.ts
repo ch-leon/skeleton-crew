@@ -26,7 +26,7 @@ const roundTrip = (run: RunState) => {
 };
 function greedy(run: RunState) {
   const choices = encounters[nodeAt(run.chart, run.currentNode)!.encounterId!].choices;
-  return choices.map((c, i) => [c.gold, i]).sort((a, b) => b[0] - a[0])[0][1];
+  return choices.filter(c => !c.requires).map((c, i) => [c.gold, i]).sort((a, b) => b[0] - a[0])[0][1];
 }
 function sail(run: RunState, to: string) { expect(commitJump(run, to).ok).toBe(true); }
 function battleFor(run: RunState): Combat {

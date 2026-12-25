@@ -1,20 +1,11 @@
 import { clamp, makeShip, type Combat } from './combat';
-import { generateChart, nodeAt, START, type EncounterId } from './chart';
+import { generateChart, nodeAt, START } from './chart';
 import type { FeatureAdapters, RunState } from './contracts';
 import { createCrewMemory, createMutinyState, ensureRecords, recordBattle, recordEncounter, recordFogContact, recordLowMorale, type BattleLedger } from './crew-memory';
+import { encounterAnswers, hullAfter } from './encounters';
 export const FOG = { initialFront: -2, damage: 30, fatalContacts: 2 } as const;
 export const REWARDS = { battle: 35, boss: 65, morale: 8 } as const;
-export interface Choice { title: string; effect: string; gold: number; hull: number; morale: number; log: string }
-export const encounters: Record<EncounterId, { title: string; text: string; choices: Choice[] }> = {
-  'drowned-bell': { title: 'A debt to the deep', text: 'A bronze bell tolls beneath the waves. A soaked hand offers you a purse. “A little luck, captain. All it costs is a little courage.”', choices: [
-    { title: 'Take the drowned gold', effect: '+25 gold · −12 morale', gold: 25, hull: 0, morale: -12, log: 'Took the drowned gold. The bell still rings in our dreams.' },
-    { title: 'Give the dead their due', effect: '−10 gold · +15 morale', gold: -10, hull: 0, morale: 15, log: 'Paid our respects to the drowned. The crew stood a little taller.' },
-  ] },
-  'widows-passage': { title: 'The ferryman’s price', text: 'A boatman with no face blocks Widow’s Passage. “Pay for safe water,” he whispers, “or let your keel pay for you.”', choices: [
-    { title: 'Pay the ferryman', effect: '−20 gold · +20 hull · +8 morale', gold: -20, hull: 20, morale: 8, log: 'Paid the faceless ferryman. He guided us through the teeth of the reef.' },
-    { title: 'Run the haunted reef', effect: '+20 gold · −18 hull · −10 morale', gold: 20, hull: -18, morale: -10, log: 'Ran the haunted reef and plundered a wreck. The sea took its share.' },
-  ] },
-};
+export { encounters } from './encounters';
 function baseRun(seed: number): RunState {
   return { seed, player: makeShip(), gold: 25, equipment: { weapon: 'roundshot', charms: [] }, chart: generateChart(seed), currentNode: START, activeVisit: null, clearedNodeIds: [START], journal: [], terminalOutcome: null, terminalReason: '', fogFront: FOG.initialFront, fogContacts: 0, screen: 'map', arrival: 0, pendingTransition: false, tutorial: { aim: false, hook: false }, memory: createCrewMemory(), mutiny: createMutinyState() };
 }
@@ -65,10 +56,13 @@ export function completeVisit(run: RunState, visitId: string, outcome: VisitOutc
   const node = nodeAt(run.chart, visit.nodeId)!;
   if (outcome.kind === 'encounter') {
     if (run.screen !== 'encounter' || !node.encounterId) return false;
-    const choice = encounters[node.encounterId].choices[outcome.choice];
-    if (!choice || run.gold + choice.gold < 0) return false;
-    run.gold += choice.gold; run.player.hull = clamp(run.player.hull + choice.hull, 0, run.player.maxHull);
-    run.player.crew.forEach(p => p.morale = clamp(p.morale + choice.morale, 0, 100)); run.journal.push(choice.log);
+    // Only an answer on offer counts: a special one whose requirement is unmet is refused, whatever the caller sends.
+    const answer = encounterAnswers(run).find(a => a.index === outcome.choice);
+    if (!answer?.affordable) return false;
+    const { choice, unlock } = answer;
+    run.gold += choice.gold; run.player.hull = hullAfter(run, choice);
+    run.player.crew.forEach(p => p.morale = clamp(p.morale + choice.morale, 0, 100)); run.journal.push(answer.log);
+    for (const p of unlock?.helpers ?? []) p.health -= choice.toll ?? 0;
     recordEncounter(run, choice);
   } else if (outcome.kind === 'battle') {
     const combat = outcome.combat;
