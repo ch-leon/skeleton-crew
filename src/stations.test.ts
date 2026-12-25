@@ -33,7 +33,7 @@ function expectOpening(c: Combat) {
 /** Greedy-gold encounter choice so the five-pirate roster is bought with earned gold, not a fixture wallet. */
 function resolveEncounter(run: RunState) {
   const choices = encounters[nodeAt(run.chart, run.currentNode)!.encounterId!].choices;
-  const best = choices.map((c, i) => [c.gold, i]).sort((a, b) => b[0] - a[0])[0][1];
+  const best = choices.filter(c => !c.requires).map((c, i) => [c.gold, i]).sort((a, b) => b[0] - a[0])[0][1];
   expect(completeVisit(run, run.activeVisit!.id, { kind: 'encounter', choice: best }, features)).toBe(true);
 }
 function winFight(run: RunState, rng: () => number) {
