@@ -123,7 +123,7 @@ Retreat is always available for a conscious pirate aboard the other ship. They m
 Use the same fixed 0.1-second simulation tick and pause gate as artillery:
 
 - Opposing conscious occupants in the same room fight automatically. Each deals 5 HP/second × moraleRate (1 or 0.6), independent of trait. Pick the lowest stable-ID conscious opponent each tick; apply all damage simultaneously from the pre-damage snapshot, so mutual incapacitation is possible.
-- A moving pirate remains in its origin room until travel completes, matching current movement semantics; it can be attacked there but does not attack or work while moving. Recompute occupancy after arrivals and before melee.
+- A moving pirate remains in its origin room until travel completes, matching current movement semantics; it can be attacked there but does not attack or work while moving. Recompute occupancy after arrivals and before melee. *(Superseded by #46: see [Decisions revisited](#decisions-revisited).)*
 - Fighting suppresses normal repair/extinguishing/sealing and trait bonuses for engaged crew. Boarders on hostile ships never perform friendly damage control or grant station traits there. Safe, unengaged defenders retain existing work and recovery.
 - Hazards and health/morale updates use the physically occupied ship/room, once per pirate per tick. Crossing pirates receive none. Prevent passive health regeneration while engaged; preserve existing safe-room regeneration otherwise.
 - Room capture requires at least one stationary conscious invader, no conscious defenders, and 3 uninterrupted seconds. Progress resets when contested or vacated. A captured room remains occupied only while at least one conscious invader stays there; when the last leaves or falls, control returns immediately to the ship's faction.
@@ -256,3 +256,20 @@ The highest implementation risk is mixing crew ownership with physical location;
 Fog values, melee DPS, enemy repair and shop prices need playtesting. Keep deterministic fixtures and adjust centralized constants with an explicit balance note; do not silently weaken acceptance tests. Existing combat pacing is a reference, not evidence that new boarding balance already works.
 
 Out of scope: save/resume, multiple sectors, procedural room layouts, ship upgrades beyond the specified cannon/charms, selling/equipment inventory, crew permadeath, prizes from capturing an entire ship, rope cutting, touch dragging, networking and deployment changes. This PR ends at a reviewable plan; implementation belongs to the three follow-up workstreams.
+
+## Decisions revisited
+
+### Moving pirates now walk room by room (#46)
+
+**Round 2 decision.** A moving pirate stayed in the origin room until the whole trip was over, then appeared at the destination. That matched the movement already in the game and kept occupancy simple while boarding was new.
+
+**Why it changed.** Boarding, fires and aimed broadsides made *where someone is* matter, and the old rule gave wrong answers:
+
+- Correcting an order was punished. Rook, 3.4 s into a 3.6 s walk to Quarters, still counted as being in Cannons, so sending them next door instead cost another 2.4 s.
+- Routes meant nothing. Rook could cross a burning Ward-witch unhurt.
+- Boarders gained the same way: a defender standing between them and where they were going had no effect.
+- The screen already showed the pirate walking through rooms that the rules said they were not in.
+
+**Now.** A pirate is always in one real room and moves through adjacent rooms at the same 1.2 s per step, so an undisturbed trip takes as long as before. The rest of the Round 2 rule stands: a mover can be attacked, but does not attack, work or start a capture. The full rules are under *Walking* in [SPEC.md](SPEC.md), and the measured balance change is in [BENCHMARK.md](BENCHMARK.md).
+
+**Still open.** Passing pirates are struck but never stopped. Whether a defender should block the way is a separate trial. Routes do not avoid enemies, only fire and deep water.

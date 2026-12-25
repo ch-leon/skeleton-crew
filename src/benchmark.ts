@@ -24,6 +24,7 @@ import { routeRoomOrder, type FeatureAdapters } from './contracts';
 import type { RunState } from './contracts';
 import { finalizeBoarding, moveCrewById, queueBoard, queueRetreat, stepBoarding } from './boarding';
 import { deriveModifiers } from './equipment';
+import { roomDistance as distance } from './movement';
 import { createPortStock, purchase, type ItemId } from './port';
 
 export const BENCHMARK = { dt: 0.1, maxSeconds: 1200, seeds: [1, 100] as [number, number] } as const;
@@ -59,7 +60,6 @@ export function visibleThreatRooms(c: Combat): number[] {
   c.player.rooms.forEach((r, i) => { if (!boarding.has(i) && (r.fire > 0.05 || r.breach > 0.05 || r.water > 0.3)) damage.add(i); });
   return [...[...boarding].sort((a, b) => a - b), ...[...damage].sort((a, b) => a - b)];
 }
-const distance = (a: number, b: number) => Math.abs(a % 3 - b % 3) + Math.abs(Math.floor(a / 3) - Math.floor(b / 3));
 const posts = new WeakMap<Combat, Map<string, number>>();
 const atHome = (p: Pirate) => p.health > 0 && p.shipId === 'player' && !p.transit;
 

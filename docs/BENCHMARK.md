@@ -166,3 +166,31 @@ the same counting rule:
 - Most boss hull loss is the shot itself, which bracing does not reduce. Only ward and dodge do.
 - Three power each to Cannons and Ward still loses no hull at all, so the warning does not matter to
   that allocation. Tuning the pressure belongs to #16.
+
+## Walking room by room (#46)
+
+Recorded on `feat/issue-46-room-walking`, seeds 1–100, run twice with identical output, against main at
+832e26c. Every policy still wins all 100 voyages, with no captures, no incapacitations and no timeouts.
+The opening and second fights still cost no hull; the five policies that keep only Rook at Cannons finish
+them 0.3 s sooner (221.8 → 221.5 s).
+
+Boss fights:
+
+| Policy | Seconds before | after | Hull lost before | after | Fires/breaches before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| No orders, Rook only, Original stations (identical) | 303.6 | 300.4 | 62.6 | 61.8 | 11.5 | 11.5 |
+| Rook + Nell at Cannons | 297.5 | 297.5 | 70.0 | 70.0 | 12.7 | 12.7 |
+| Rook + Nell at Cannons + power 3 / 3 | 183.3 | 183.3 | 0.0 | 0.0 | 0.0 | 0.0 |
+| Rook at Cannons + defend visible threats | 302.3 | 302.0 | 52.1 | 53.8 | 4.5 | 4.5 |
+| Original stations + brace the marked room | 302.5 | 302.3 | 44.4 | 44.9 | 3.4 | 3.3 |
+
+- **What moved the fixed-station rows:** the enemy raider. Badly hurt, they fall back from Cannons to Cargo
+  hold to escape. They used to stay in Cannons for that whole 2.4 s. Now they are in Ward-witch for the
+  second half, so Rook is back on the guns 1.2 s sooner (18.8 s of fighting per boss fight, was 20.0) and
+  Vesper loses 1.2 s of ward work. With Rook and Nell both at Cannons no raider gets home, and boss hull
+  loss is unchanged on every seed.
+- **Size against the noise:** seed by seed, the mean change in boss hull loss is −0.8 ± 0.9 for fixed
+  stations, +1.7 ± 0.6 for `threat-response` and +0.5 ± 0.5 for `brace-broadside` (± is one standard error).
+  Only `threat-response` is clearly different: about 1.7 hull out of 180.
+- **What the benchmark does not show:** these policies never board or deliberately pick a way round a fire,
+  which is where a captain will notice the change most. `src/movement.test.ts` covers those rules.

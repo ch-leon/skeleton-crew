@@ -9,8 +9,9 @@
  * guidance. Feedback stays until the next deliberate action or a new urgent alert.
  */
 import { homeStation, incomingBroadside, postOf, ROOM_NAMES, type Combat, type Pirate, type System } from './combat';
-import { cancelBoard, engaged, type CommandMode, type ShipId } from './boarding';
+import { cancelBoard, engaged, stationary, type CommandMode, type ShipId } from './boarding';
 import { routeRoomOrder, type FeatureAdapters } from './contracts';
+import { arrivalSeconds, tripOf } from './movement';
 import { systemInfo } from './readouts';
 import { isNewAlert, playerThreats, threatKey, threatText } from './threats';
 
@@ -81,7 +82,7 @@ export function syncCommands(c: Combat, ui: CommandUI) {
   if (ui.feedback && (isNewAlert(ui.feedback.alertKey, playerThreats(c)) || (ui.feedback.stateKey && ui.feedback.stateKey !== pirateKey(c, ui)))) ui.feedback = null;
 }
 
-// A walker is drawn between stations while the simulation still owns the origin.
+// A walker is drawn between two rooms while the simulation still has them in the one they are leaving.
 // An explicit null means the drawn room is empty. Headless callers use occupancy.
 function inspectionTarget(c: Combat, index: number, visibleId?: string | null) {
   return c.player.crew.find(p => selectable(p) && !p.transit &&
@@ -170,8 +171,8 @@ function stayReason(c: Combat, p: Pirate): string | null {
   if (crossing(p)) return 'is crossing';
   if (!home(p)) return 'is aboard the enemy';
   if (p.transit) return 'has boarding orders';
-  // Someone walking to their post has already left the fight on the captain's own order.
-  return engaged(c, p) && !(p.travel > 0 && p.destination === postOf(p)) ? `is fighting in ${room(p.room)}` : null;
+  // Someone walking past a boarder is not fighting them (#46), so sending them on abandons nobody.
+  return engaged(c, p) && stationary(p) ? `is fighting in ${room(p.room)}` : null;
 }
 const listNames = (names: string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
@@ -248,20 +249,28 @@ export function chooseCancel(c: Combat, ui: CommandUI): Outcome {
   return outcome(c, ui, true, 'ordered', `Order cancelled. ${p.name} stays in ${home(p) ? 'your' : 'the enemy'} ${room(p.room)}.`, 'ok');
 }
 
+/** " via Ward-witch and Sails · 3.6s": the rooms still to cross and the time until they arrive. */
+function walkText(c: Combat, p: Pirate): string {
+  const rooms = c[p.shipId].rooms, via = tripOf(rooms, p).route.slice(0, -1).map(room);
+  return `${via.length ? ` via ${listNames(via)}` : ''} · ${arrivalSeconds(rooms, p).toFixed(1)}s`;
+}
 /** The selected pirate's real location, active order and next action. */
 export function pirateStatus(c: Combat, p: Pirate, mode: CommandMode): string {
   const t = p.transit;
   if (p.health <= 0) return `${p.name} is incapacitated.`;
   if (t?.phase === 'crossing') return `${p.name} crossing to ${t.destinationShip === 'player' ? 'your' : 'enemy'} ${room(t.destinationRoom)} · lands in ${t.remaining.toFixed(1)}s.`;
   if (t?.phase === 'attachment') return `${p.name}'s hook attaching to enemy ${room(t.destinationRoom)} · ${t.remaining.toFixed(1)}s, then a 3s crossing. Cancel in Crew orders.`;
-  if (t?.phase === 'staging') return t.retreat ? `${p.name} heading to the enemy Cargo hold to retreat home.` : `${p.name} heading to Cargo hold to board enemy ${room(t.destinationRoom)}.`;
+  if (t?.phase === 'staging') {
+    const walk = p.travel > 0 ? walkText(c, p) : '';
+    return t.retreat ? `${p.name} heading to the enemy Cargo hold to retreat home${walk}.` : `${p.name} heading to Cargo hold to board enemy ${room(t.destinationRoom)}${walk}.`;
+  }
   if (t) {
     const cooldown = c.boarding.hooks.player.cooldown;
     return t.retreat ? `${p.name}: retreat queued, waiting for the hook.` : `${p.name}: boarding enemy ${room(t.destinationRoom)} queued${cooldown > 0 ? ` · hook ready in ${Math.ceil(cooldown)}s` : ''}. Cancel in Crew orders.`;
   }
-  if (!home(p)) return p.travel > 0 ? `${p.name} aboard the enemy, moving to enemy ${room(p.destination)} · ${p.travel.toFixed(1)}s.` : `${p.name} aboard the enemy in ${room(p.room)} → tap an enemy room to move, or Retreat in Crew orders.`;
+  if (!home(p)) return p.travel > 0 ? `${p.name} aboard the enemy, moving to enemy ${room(p.destination)}${walkText(c, p)}.` : `${p.name} aboard the enemy in ${room(p.room)} → tap an enemy room to move, or Retreat in Crew orders.`;
   if (mode === 'board') return `Board with ${p.name}: tap an enemy room. Cannon target stays enemy ${room(c.target)}.`;
-  if (p.travel > 0) return `${p.name} moving to ${room(p.destination)} · ${p.travel.toFixed(1)}s.`;
+  if (p.travel > 0) return `${p.name} moving to ${room(p.destination)}${walkText(c, p)}.`;
   return `${p.name} in ${room(p.room)} → tap one of your rooms to move them, or open Crew orders.`;
 }
 

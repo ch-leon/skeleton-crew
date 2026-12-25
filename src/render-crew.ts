@@ -2,15 +2,14 @@ import { drawEnemyBadge, drawMark, pirateMark, type MarkShape } from './identity
 import { allCrew, BOARDING, engaged, type ShipId } from './boarding';
 import { drawPirateArt } from './battle-art';
 import { clamp, type Combat, type Pirate } from './combat';
+import { STEP_SECONDS, tripOf, walking, type Trip } from './movement';
 import type { Box } from './render';
 
 export const colors = ['#e9bb70', '#8fe6bd', '#82bbcf', '#cf9ce0', '#eaa89b'];
 const enemyColor = '#ed9180';
-const secondsPerRoom = 1.2; // Same unit as the simulation's remaining Pirate.travel.
 const soloPosition = [.68, .35, .5, .34, .5, .5];
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const roomIndex = (ship: ShipId, index: number) => (ship === 'enemy' ? 6 : 0) + index;
-const walking = (p: Pirate) => p.travel > 0 && p.room !== p.destination;
 
 export function crewColor(c: Combat, p: Pirate) {
   return p.faction === 'enemy' ? enemyColor : colors[Math.max(0, c.player.crew.indexOf(p)) % colors.length];
@@ -34,40 +33,35 @@ function visibleCrew(crew: Pirate[], selected?: Pirate) {
 }
 
 interface Point { x: number; y: number }
-interface Walk {
-  ship: ShipId; destination: number; remaining: number; duration: number; returnAt?: number;
-  start: Point; position: Point; across: number; decks: number; faceLeft: boolean;
-}
+/** The step being drawn. `left` is the time until `target`; `backBy` is set instead of a step once they are told to stop. */
+interface Walk { ship: ShipId; room: number; next: number; left: number; backBy?: number; position: Point; target: Point; faceLeft: boolean }
 const walksByBattle = new WeakMap<Combat, Map<Pirate, Walk>>();
 
-// Store interrupted walks in room units. Resizing the canvas only changes their projection.
-function walkPose(paths: Map<Pirate, Walk>, p: Pirate, origin: Point, target: Point, time: number) {
-  const moving = walking(p);
+/**
+ * Slides a pirate towards the next room in step with the simulation. Every frame covers the elapsed share of
+ * what is left, along the deck and then up or down, so a new order or a changed line-up never makes them jump.
+ * Positions are in room units: resizing the canvas only changes their projection.
+ */
+function walkPose(paths: Map<Pirate, Walk>, p: Pirate, trip: Trip, station: Point, ahead: Point, time: number) {
+  const moving = walking(p), { room } = trip, next = moving ? trip.route[0] : room, target = moving ? ahead : station;
   let path = paths.get(p);
-  const changed = moving
-    ? !path || path.returnAt !== undefined || path.destination !== p.destination || p.travel > path.remaining + 1e-8
-    : path?.returnAt === undefined;
-  if (path && moving && !changed && path.remaining === p.travel) return path;
-  if (!path || changed) {
-    const start = path?.position ?? origin;
-    const across = path ? Math.abs(target.x - start.x) : Math.abs(p.room % 3 - p.destination % 3);
-    const decks = path ? Math.abs(target.y - start.y) : Math.abs(Math.floor(p.room / 3) - Math.floor(p.destination / 3));
-    const travel = (across + decks) * secondsPerRoom;
-    // Cancellation returns to the authoritative station within one room's travel time.
-    const duration = moving ? (path ? p.travel : travel) : Math.min(secondsPerRoom, Math.max(.1, travel));
-    path = { ship: p.shipId, destination: p.destination, remaining: p.travel, duration,
-      start, position: start, across, decks, faceLeft: path?.faceLeft ?? p.faction === 'enemy', returnAt: moving ? undefined : time };
+  const same = path && path.room === room && (moving ? path.backBy === undefined && path.next === next && trip.step <= path.left + 1e-8 : path.backBy !== undefined);
+  if (!path || !same) {
+    // Walk on from the end of the last step, or from wherever a new order caught them.
+    const position = path?.room === room ? path.position : path?.next === room ? path.target : station;
+    const back = clamp((Math.abs(target.x - position.x) + Math.abs(target.y - position.y)) * STEP_SECONDS, .1, STEP_SECONDS);
+    path = { ship: p.shipId, room, next, left: moving ? STEP_SECONDS : back, backBy: moving ? undefined : time + back, position, target, faceLeft: path?.faceLeft ?? p.faction === 'enemy' };
     paths.set(p, path);
   }
-  const progress = clamp(path.returnAt === undefined ? 1 - p.travel / path.duration : (time - path.returnAt) / path.duration);
-  const distance = (path.across + path.decks) * progress;
-  // Follow the deck first, then climb at the destination column.
+  const left = path.backBy === undefined ? trip.step : Math.max(0, path.backBy - time), { position } = path;
+  const across = Math.abs(target.x - position.x), decks = Math.abs(target.y - position.y);
+  const distance = (across + decks) * (path.left > 0 ? clamp(1 - left / path.left) : 1);
+  if (distance > 0 && across > .02) path.faceLeft = target.x < position.x;
   path.position = {
-    x: mix(path.start.x, target.x, path.across ? clamp(distance / path.across) : progress),
-    y: mix(path.start.y, target.y, path.decks ? clamp((distance - path.across) / path.decks) : 0),
+    x: across ? mix(position.x, target.x, clamp(distance / across)) : target.x,
+    y: decks ? mix(position.y, target.y, clamp((distance - across) / decks)) : target.y,
   };
-  if (progress > 0 && path.across) path.faceLeft = target.x < path.start.x;
-  path.remaining = p.travel;
+  path.target = target; path.left = left;
   return path;
 }
 
@@ -89,7 +83,7 @@ function drawRope(ctx: CanvasRenderingContext2D, from: Point, to: Point, sag: nu
   ctx.restore();
 }
 
-function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selected: boolean, time: number, mark?: MarkShape) {
+function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selected: boolean, time: number, badges: (() => void)[], mark?: MarkShape) {
   const { pirate: p, action, faceLeft } = actor;
   const color = crewColor(c, p);
   const phase = time * 8 + c[p.faction].crew.indexOf(p) * 1.7;
@@ -116,9 +110,13 @@ function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selec
   }
   const badgeX = Math.round(x - direction * height * .32);
   const badgeSize = Math.min(20, Math.max(14, height * .5));
-  if (p.faction === 'enemy') drawEnemyBadge(ctx, badgeX, feetY - 5, 12, color);
-  else if (mark) drawMark(ctx, pirateMark(p.name, mark), badgeX, feetY - 5, badgeSize, color);
-  else { ctx.fillStyle = color; ctx.fillRect(badgeX - 1, feetY - 4, 3, 3); }
+  badges.push(() => {
+    ctx.save(); ctx.globalAlpha = p.health > 0 ? 1 : .43;
+    if (p.faction === 'enemy') drawEnemyBadge(ctx, badgeX, feetY - 5, 12, color);
+    else if (mark) drawMark(ctx, pirateMark(p.name, mark), badgeX, feetY - 5, badgeSize, color);
+    else { ctx.fillStyle = color; ctx.fillRect(badgeX - 1, feetY - 4, 3, 3); }
+    ctx.restore();
+  });
   if (action === 'repair' && beat > .55) {
     const handX = Math.round(x + direction * height * .42);
     ctx.fillStyle = c[p.shipId].rooms[p.room].fire > 0 ? '#94d8e1' : '#ffce79';
@@ -129,19 +127,43 @@ function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selec
   return { x, y: feetY - height / 2 };
 }
 
-/** Draw each traveller in one place. The simulation retains room occupancy until the last travel tick. */
+/** The selected pirate's way ahead, along the floor they will walk: outlined dashes, a dot per room, a ring at the end. */
+function drawRoute(ctx: CanvasRenderingContext2D, from: Point, stops: Point[], color: string) {
+  const lift = 3; // Clear of the room's condition bar.
+  const line = () => {
+    let at = from; ctx.beginPath(); ctx.moveTo(at.x, at.y - lift);
+    for (const stop of stops) { ctx.lineTo(stop.x, at.y - lift); ctx.lineTo(stop.x, stop.y - lift); at = stop; }
+    ctx.stroke();
+  };
+  const end = stops[stops.length - 1];
+  ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
+  ctx.strokeStyle = '#091b20'; ctx.lineWidth = 5; line();
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.setLineDash([6, 3]); line(); ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  for (const stop of stops.slice(0, -1)) { ctx.beginPath(); ctx.arc(stop.x, stop.y - lift, 3, 0, Math.PI * 2); ctx.fill(); }
+  ctx.beginPath(); ctx.arc(end.x, end.y - lift, 4.5, 0, Math.PI * 2); ctx.fillStyle = '#091b20'; ctx.fill();
+  ctx.lineWidth = 2; ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draw each pirate in one place. A walker slides between the room the simulation has them in and the next one;
+ * with reduced motion they stand in the first until they are in the second.
+ */
 export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[], selected: Pirate | undefined, time: number, marks?: ReadonlyMap<string, MarkShape>, reduced = false) {
   const crew = allCrew(c);
   const paths = walksByBattle.get(c) ?? new Map<Pirate, Walk>();
   walksByBattle.set(c, paths);
+  if (reduced) paths.clear();
   for (const [p, path] of paths) {
-    const arrived = !walking(p) && (path.returnAt === undefined
-      ? p.room === path.destination : c.elapsed >= path.returnAt + path.duration);
-    if (arrived || c.boarding.finalized || p.shipId !== path.ship || p.transit?.phase === 'crossing' || !crew.includes(p)) paths.delete(p);
+    const settled = !walking(p) && (p.health <= 0 || p.room !== path.room
+      || (path.backBy !== undefined && c.elapsed >= path.backBy));
+    if (settled || c.boarding.finalized || p.shipId !== path.ship || p.transit?.phase === 'crossing' || !crew.includes(p)) paths.delete(p);
   }
+  const sliding = (p: Pirate) => !reduced && (walking(p) || paths.has(p));
   const rooms = boxes.map((box, location) => {
     const residents = crew.filter(p => roomIndex(p.shipId, p.room) === location
-      && p.transit?.phase !== 'crossing' && !walking(p) && !paths.has(p));
+      && p.transit?.phase !== 'crossing' && !sliding(p));
     return { box, residents, shown: visibleCrew(residents, selected) };
   });
   const height = Math.min(52, boxes[0].h - 17, boxes[0].h * .7);
@@ -153,14 +175,19 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
     const fraction = lineup.length > 1 && slot >= 0 ? (slot + .65) / (lineup.length + .3) : soloPosition[index];
     return { x: index % 3 + box.w * fraction / (box.w + 3), y: Math.floor(index / 3) };
   }
+  /** Where a walk crosses its `i`th room: at the foot or head of the ladder if they change deck there. */
+  function wayPoint(ship: ShipId, route: number[], i: number, p: Pirate): Point {
+    const here = deckPosition(ship, route[i], p), climbs = i + 1 < route.length && route[i + 1] % 3 === route[i] % 3;
+    return climbs ? { x: deckPosition(ship, route[i + 1], p).x, y: here.y } : here;
+  }
   function project(ship: ShipId, position: Point): Point {
     const first = boxes[roomIndex(ship, 0)];
     return { x: first.x + position.x * (first.w + 3), y: first.y + first.h - 5 + position.y * (first.h + 3) };
   }
   const actors: Actor[] = [];
+  let route: { from: Point; stops: Point[] } | undefined;
   for (const p of crew) {
-    const from = deckPosition(p.shipId, p.room, p);
-    let point = project(p.shipId, from);
+    let point = project(p.shipId, deckPosition(p.shipId, p.room, p));
     let faceLeft = p.faction === 'enemy';
     let action: Actor['action'] = 'idle';
     const transit = p.transit;
@@ -175,23 +202,33 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
       point = { x: mix(origin.x, to.x, progress), y: mix(origin.y, to.y, progress) + 4 * sag * progress * (1 - progress) };
       faceLeft = to.x < origin.x;
       action = 'cross';
-    } else if (walking(p) || paths.has(p)) {
-      const to = deckPosition(p.shipId, p.destination, p);
-      const path = walkPose(paths, p, from, to, c.elapsed);
-      if (!reduced) point = project(p.shipId, path.position);
+    } else if (sliding(p)) {
+      const trip = tripOf(c[p.shipId].rooms, p), station = deckPosition(p.shipId, trip.room, p);
+      const path = walkPose(paths, p, trip, station, trip.route.length ? wayPoint(p.shipId, trip.route, 0, p) : station, c.elapsed);
+      point = project(p.shipId, path.position);
       faceLeft = path.faceLeft;
       action = 'walk';
     } else {
       if (!rooms[roomIndex(p.shipId, p.room)].shown.includes(p)) continue;
       const room = c[p.shipId].rooms[p.room];
-      if (p.health > 0 && engaged(c, p)) action = 'fight';
+      if (walking(p)) {
+        const next = tripOf(c[p.shipId].rooms, p).route[0];
+        if (next % 3 !== p.room % 3) faceLeft = next % 3 < p.room % 3;
+        action = 'walk';
+      } else if (p.health > 0 && engaged(c, p)) action = 'fight';
       else if (p.health > 0 && p.faction === p.shipId && (room.health < 100 || room.breach > 0 || room.fire > 0)) action = 'repair';
     }
     actors.push({ pirate: p, ...point, faceLeft, height, action });
   }
+  if (selected && walking(selected) && selected.health > 0) {
+    const at = actors.find(a => a.pirate === selected), ship = selected.shipId;
+    const { route: rooms } = tripOf(c[ship].rooms, selected);
+    route = at && { from: { x: at.x, y: at.y }, stops: rooms.map((_, i) => project(ship, wayPoint(ship, rooms, i, selected))) };
+  }
   actors.sort((a, b) => Number(a.pirate === selected) - Number(b.pirate === selected));
+  const badges: (() => void)[] = [];
   for (const actor of actors) {
-    const center = drawActor(ctx, c, actor, actor.pirate === selected, time, marks?.get(actor.pirate.id));
+    const center = drawActor(ctx, c, actor, actor.pirate === selected, time, badges, marks?.get(actor.pirate.id));
     const p = actor.pirate;
     if (p.faction !== 'player' || p.shipId !== 'player' || p.health <= 0 || p.transit) continue;
     // Split the three-pixel beam between adjacent rooms, even when a walk stops on it.
@@ -199,5 +236,7 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
       && center.y >= b.y - 1.5 && center.y < b.y + b.h + 1.5);
     box?.crewTargets.push({ id: p.id, ...center });
   }
+  if (route?.stops.length) drawRoute(ctx, route.from, route.stops, crewColor(c, selected!));
+  for (const badge of badges) badge(); // Every pirate's mark stays readable over the route.
   return rooms.map(room => room.residents.length - room.shown.length);
 }
