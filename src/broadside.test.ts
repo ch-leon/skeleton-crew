@@ -189,4 +189,5 @@ it('bracing beats fixed stations against the boss on matched seeds', () => {
   const fixed = boss('original-stations'), braced = boss('brace-broadside');
   expect(sum(braced, 'hullLoss')).toBeLessThan(sum(fixed, 'hullLoss') * .9);
   expect(sum(braced, 'hazards')).toBeLessThan(sum(fixed, 'hazards') * .7);
-});
+  // 24 boss voyages: room-by-room walking (#46) made each tick slower, and this ran past the 5 s default on a busy CI runner.
+}, 20000);
