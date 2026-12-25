@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cancelBoard, moveCrewById, queueBoard } from './boarding';
-import { createCombat, makeShip, step, type Combat, type Pirate } from './combat';
-import { drawBattle } from './render';
+import { createCombat, makeShip, seeded, step, type Combat, type Pirate } from './combat';
+import { drawBattle, layoutRooms, roomTab } from './render';
 
 type Sprite = { id: string; x: number; feetY: number; height: number; faceLeft: boolean };
 const sprites = vi.hoisted(() => [] as Sprite[]);
@@ -194,4 +194,56 @@ it('keeps flames on their burning deck and freezes their flicker on tactical pau
   c.player.rooms[0].fire = 0;
   frame(c);
   expect(flames).not.toHaveBeenCalled();
+});
+
+describe('incoming broadside marker (#43)', () => {
+  /** Records text with its position, and every path point, so motion shows up as a difference. */
+  function record(c: Combat, w: number, h: number, reducedMotion = false) {
+    const texts: { label: string; y: number }[] = [], points: number[] = [], noop = () => {};
+    const ctx = new Proxy({
+      fillText: (label: string, _x: number, y: number) => texts.push({ label, y }),
+      moveTo: (x: number, y: number) => points.push(x, y), lineTo: (x: number, y: number) => points.push(x, y),
+      measureText: (label: string) => ({ width: label.length * 6 }), createLinearGradient: () => ({ addColorStop: noop }),
+    }, { get: (target, key) => Reflect.get(target, key) ?? noop });
+    const canvas = { getBoundingClientRect: () => ({ width: w, height: h }), getContext: () => ctx };
+    drawBattle(canvas as unknown as HTMLCanvasElement, c, null, false, c.elapsed, { reducedMotion });
+    return { texts, labels: texts.map(t => t.label), points };
+  }
+  function marked(room: number) {
+    const c = createCombat(makeShip(), true, seeded(1)); c.boarding.aiEnabled = false;
+    c.enemy.charge = .84; c.incoming = room; return c;
+  }
+
+  // Battlefield sizes measured in the browser for 844x390 and 667x320 viewports.
+  it.each([[844, 160], [667, 117]])('fits the tab outside every room of the %ix%i battlefield', (w, h) => {
+    const boxes = layoutRooms(w, h).slice(0, 6);
+    for (const b of boxes) {
+      const tab = roomTab(b, 80);
+      expect(tab.y).toBeGreaterThanOrEqual(0); expect(tab.y + tab.h).toBeLessThanOrEqual(h);
+      for (const other of boxes) expect(tab.y + tab.h <= other.y || tab.y >= other.y + other.h).toBe(true);
+    }
+  });
+  it.each([[844, 160], [667, 117]])('keeps room name, capture badge and marker together at %ix%i', (w, h) => {
+    const c = marked(2), raider = c.enemy.crew[0];
+    raider.shipId = 'player'; raider.room = raider.destination = 2;
+    c.player.rooms[2].fire = .5; c.boarding.capture.player[2].progress = 1;
+    const { labels, texts } = record(c, w, h);
+    expect(labels).toEqual(expect.arrayContaining(['Sails', '⚠ CAPTURING 2.0s', 'AIMED 3s', '84%']));
+    const y = (label: string) => texts.find(t => t.label === label)!.y;
+    expect(y('AIMED 3s')).toBeLessThan(y('Sails')); expect(y('⚠ CAPTURING 2.0s')).toBeGreaterThan(y('Sails'));
+  });
+  it('says in words whether the shot is aimed, braced or held', () => {
+    expect(record(marked(5), 667, 117).labels).toContain('AIMED 3s');
+    expect(record(marked(3), 667, 117).labels).toContain('BRACED 3s');
+    const held = marked(5); held.boarding.capture.enemy[0].captured = true;
+    expect(record(held, 667, 117).labels).toEqual(expect.arrayContaining(['AIM HELD', 'HELD']));
+    const over = marked(5); over.result = 'win';
+    expect(record(over, 667, 117).labels.some(l => /AIM/.test(l))).toBe(false);
+  });
+  it('moves on the combat clock, and is still for reduced motion', () => {
+    const c = marked(5); c.player.crew = []; c.enemy.crew = [];
+    c.elapsed = 1; const a = record(c, 844, 160).points, still = record(c, 844, 160, true).points;
+    c.elapsed = 1.3; expect(record(c, 844, 160).points).not.toEqual(a);
+    expect(record(c, 844, 160, true).points).toEqual(still);
+  });
 });

@@ -3,9 +3,9 @@ import { popupMotion, progress, shakeOffset, type Burst, type Popup, type VfxSta
 
 import { BOARDING, allCrew, occupants, type ShipId } from './boarding';
 import { drawFlameArt, drawSeaArt, drawShipArt } from './battle-art';
-import { clamp, ROOM_NAMES, type Combat, type Effect, type Pirate, type Room } from './combat';
+import { aimThreshold, clamp, incomingBroadside, ROOM_NAMES, type Combat, type Effect, type Pirate, type Room } from './combat';
 import { crewColor, drawCrew } from './render-crew';
-import { playerThreats, threatBadge } from './threats';
+import { playerThreats, threatBadge, type Threat } from './threats';
 
 export { colors } from './render-crew';
 export interface DrawOptions {
@@ -22,6 +22,10 @@ export interface Box { x: number; y: number; w: number; h: number; enemy: boolea
 type Context = CanvasRenderingContext2D;
 const fullCircle = Math.PI * 2;
 
+/** Labelled tabs sit just outside a room, so names, fires and badges inside it stay clear. */
+const TAB = { h: 12, gap: 1 };
+/** Under the lower deck on the shortest screens: the 3px beam between decks plus one tab. */
+const LOWER_MARGIN = 3 + TAB.h + TAB.gap;
 export function layoutRooms(w: number, h: number): Box[] {
   // Three 44px room targets plus beams and hull margins must fit on each deck.
   const shipW = clamp(w * .425, 3 * 44 + 28, 520);
@@ -29,7 +33,7 @@ export function layoutRooms(w: number, h: number): Box[] {
   // Crew scale with deck height. Limit it by room width in tall, narrow windows.
   const roomH = clamp(Math.min((h - 82) / 2, roomW * .78), 44, 76);
   const space = h - roomH * 2;
-  const top = space - (h < 145 ? 13 : clamp(Math.round(space / 3), 32, 100));
+  const top = space - (h < 145 ? LOWER_MARGIN : clamp(Math.round(space / 3), 32, 100));
   return [false, true].flatMap(enemy => {
     const left = (enemy ? w - shipW - w * .025 : w * .025) + 10;
     return ROOM_NAMES.map((_, index) => ({
@@ -253,7 +257,12 @@ function shipStatus(ctx: Context, c: Combat, boxes: Box[], compact: boolean, id:
     ctx.beginPath(); ctx.ellipse((b.x + right) / 2, b.y + b.h, (right - b.x) * .54, b.h * 1.22, 0, Math.PI, fullCircle);
     ctx.stroke(); ctx.restore();
   }
-  const x = b.x, y = Math.max(10, b.y - Math.min(30, b.h * .63));
+  const y = Math.max(10, b.y - Math.min(30, b.h * .63));
+  // The shortest screens have one strip above the deck. There the enemy's name moves right of its
+  // charge gauge, and ours gives way while a warning tab needs the space (the status bar names both).
+  const shared = y + 2 > roomTab(b, 0).y, marked = incomingBroadside(c)?.room ?? 5;
+  if (shared && !b.enemy && marked < 2) return;
+  const x = b.x + (shared && b.enemy ? chargeTabWidth(b) + 4 : 0);
   drawEmblem(ctx, id.emblem, x + 6, y - 3, compact ? 11 : 14, id.palette.label);
   ctx.textAlign = 'left'; ctx.font = compact ? 'bold 9px ui-monospace, monospace' : 'bold 11px ui-monospace, monospace';
   lettering(ctx, id.label, x + 16, y, id.palette.label, right - x - 16);
@@ -354,7 +363,8 @@ function drawShot(ctx: Context, effect: Effect, boxes: Box[], reduced: boolean, 
 function drawThreats(ctx: Context, c: Combat, boxes: Box[]) {
   const warned = new Set<number>();
   for (const threat of playerThreats(c)) {
-    if (warned.has(threat.room)) continue;
+    // The broadside has its own marker, so a boarding badge in the same room never replaces it.
+    if (threat.kind === 'aimed' || warned.has(threat.room)) continue;
     warned.add(threat.room);
     const b = boxes[threat.room];
     ctx.save();
@@ -366,6 +376,69 @@ function drawThreats(ctx: Context, c: Combat, boxes: Box[]) {
     ctx.fillText(threatBadge(threat), b.x + b.w / 2, b.y + b.h - 9, b.w - 10);
     ctx.restore();
   }
+}
+
+/** Above an upper room, below a lower one. */
+export function roomTab(b: Box, width: number) {
+  return { x: b.x + (b.w - width) / 2, y: b.index < 3 ? Math.max(0, b.y - TAB.gap - TAB.h) : b.y + b.h + TAB.gap, w: width, h: TAB.h };
+}
+const chargeTabWidth = (b: Box) => Math.min(b.w, 92);
+function reticle(ctx: Context, x: number, y: number, r: number, color: string) {
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(x, y, r * .62, 0, fullCircle);
+  ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.stroke();
+}
+function shield(ctx: Context, x: number, y: number, r: number, color: string) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(x - r * .8, y - r); ctx.lineTo(x + r * .8, y - r); ctx.lineTo(x + r * .8, y + r * .1);
+  ctx.quadraticCurveTo(x + r * .6, y + r * .8, x, y + r); ctx.quadraticCurveTo(x - r * .6, y + r * .8, x - r * .8, y + r * .1); ctx.closePath(); ctx.fill();
+}
+
+/** Corner brackets on the marked room and a labelled tab beside it (#43). `clock` is 0 for reduced motion. */
+function drawIncoming(ctx: Context, threat: Threat, b: Box, clock: number) {
+  const braced = !!threat.bracer && !threat.held, color = braced ? '#c9ffe6' : '#ffc861';
+  // The brackets breathe outward on the combat clock, so a paused or reduced-motion marker holds still.
+  const out = threat.held ? 0 : 1 + Math.sin(clock * 5);
+  const arm = Math.min(13, b.w * .16), left = b.x + 1 - out, right = b.x + b.w - 1 + out, top = b.y + 1 - out, bottom = b.y + b.h - 1 + out;
+  ctx.save(); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  const corners = () => {
+    ctx.beginPath();
+    for (const [x, y, dx, dy] of [[left, top, 1, 1], [right, top, -1, 1], [left, bottom, 1, -1], [right, bottom, -1, -1]]) {
+      ctx.moveTo(x + dx * arm, y); ctx.lineTo(x, y); ctx.lineTo(x, y + dy * arm);
+    }
+    ctx.stroke();
+  };
+  ctx.strokeStyle = '#091b20'; ctx.lineWidth = 5; corners();
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5; corners();
+  const label = threatBadge(threat);
+  ctx.font = 'bold 10px ui-monospace, monospace';
+  const tab = roomTab(b, Math.min(b.w + 4, ctx.measureText(label).width + 24)), middle = tab.y + tab.h / 2;
+  ctx.fillStyle = '#091b20'; ctx.fillRect(tab.x, tab.y, tab.w, tab.h);
+  ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.strokeRect(tab.x + .5, tab.y + .5, tab.w - 1, tab.h - 1);
+  if (braced) shield(ctx, tab.x + 10, middle, 4, color); else reticle(ctx, tab.x + 10, middle, 4.5, color);
+  ctx.fillStyle = color; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, tab.x + 19, middle + .5, tab.w - 22);
+  ctx.restore();
+}
+
+/** Enemy gun charge, always visible above the enemy Cannons. The notch is where the enemy picks a room. */
+function drawEnemyCharge(ctx: Context, c: Combat, b: Box) {
+  if (c.result) return;
+  const stalled = c.boarding.capture.enemy[0].captured || c.enemy.power.cannons <= 0, aimed = incomingBroadside(c) !== null;
+  const color = stalled ? '#9fb3a9' : aimed ? '#ffc861' : '#e0a08c';
+  const tab = roomTab(b, chargeTabWidth(b)), middle = tab.y + tab.h / 2, x = b.x;
+  const barX = x + 15, barW = tab.w - 15 - 30;
+  ctx.save();
+  ctx.fillStyle = '#091b20'; ctx.fillRect(x, tab.y, tab.w, tab.h);
+  ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.strokeRect(x + .5, tab.y + .5, tab.w - 1, tab.h - 1);
+  // A cannonball with a lit fuse.
+  ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x + 7, middle + 1, 3, 0, fullCircle); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(x + 9, middle - 1); ctx.lineTo(x + 11.5, middle - 4); ctx.stroke();
+  ctx.fillStyle = '#2d4446'; ctx.fillRect(barX, middle - 2.5, barW, 5);
+  ctx.fillStyle = color; ctx.fillRect(barX, middle - 2.5, barW * clamp(c.enemy.charge), 5);
+  ctx.fillStyle = '#f0ecd7'; ctx.fillRect(Math.round(barX + barW * aimThreshold(c)), middle - 4, 1, 8);
+  ctx.font = 'bold 9px ui-monospace, monospace'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = color;
+  ctx.fillText(stalled ? 'HELD' : `${Math.floor(clamp(c.enemy.charge) * 100)}%`, x + tab.w - 3, middle + .5, 26);
+  ctx.restore();
 }
 
 export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: number | string | null, aim: boolean, time = c.elapsed, options: DrawOptions = {}): Box[] {
@@ -426,7 +499,10 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
     grapple(ctx, gx, gy - 2, 6, color);
   }
   if (vfx) drawEffects(ctx, vfx, box, c.elapsed, reduced, h < 145);
+  drawEnemyCharge(ctx, c, boxes[6]);
   drawThreats(ctx, c, boxes);
+  const aimed = playerThreats(c).find(t => t.kind === 'aimed');
+  if (aimed) drawIncoming(ctx, aimed, boxes[aimed.room], clock);
   return boxes;
 }
 

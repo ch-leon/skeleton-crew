@@ -10,7 +10,7 @@ describe('combat balance benchmark runner (#15)', () => {
     // Repeat a subset (the policies with and without reactions) and require identical output.
     const repeated = POLICIES.filter(p => p.id === 'no-orders' || p.id === 'threat-response');
     expect(JSON.stringify(runBenchmark(seeds, repeated))).toBe(JSON.stringify(first.filter(s => repeated.some(p => p.id === s.policy))));
-    expect(first.map(s => s.policy)).toEqual(['no-orders', 'rook-only', 'original-stations', 'rook-nell', 'rook-nell-power', 'threat-response']);
+    expect(first.map(s => s.policy)).toEqual(['no-orders', 'rook-only', 'original-stations', 'rook-nell', 'rook-nell-power', 'threat-response', 'brace-broadside']);
     for (const s of first) {
       expect(s.voyages).toBe(2); expect(s.wins + s.losses + s.timeouts).toBe(2);
       expect(s.stages.opening.fights).toBe(2);

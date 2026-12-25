@@ -3,12 +3,12 @@
  * forwards taps here; orders themselves still go through `routeRoomOrder` and
  * the boarding API, so the benchmark, tests and UI share the same rules.
  *
- * Prompt priority: current danger, then any requested explanation or order
- * feedback, then the selected pirate's real location and active order, then
- * general guidance. Feedback stays until the next deliberate action or a new
- * urgent alert.
+ * Prompt priority: boarding danger, then any requested explanation or order
+ * feedback, then a broadside about to land (#43), then the selected pirate's
+ * real location and active order, then general guidance. Feedback stays until
+ * the next deliberate action or a new urgent alert.
  */
-import { ROOM_NAMES, type Combat, type Pirate, type System } from './combat';
+import { incomingBroadside, ROOM_NAMES, type Combat, type Pirate, type System } from './combat';
 import { cancelBoard, type CommandMode, type ShipId } from './boarding';
 import { routeRoomOrder, type FeatureAdapters } from './contracts';
 import { isNewAlert, playerThreats, threatKey, threatText } from './threats';
@@ -57,9 +57,10 @@ export function readableReason(c: Combat, reason: string, p?: Pirate): string {
   }
 }
 
+const aimedAt = (c: Combat, ship: ShipId, index: number) => ship === 'player' && incomingBroadside(c)?.room === index;
 export function roomInfo(c: Combat, ship: ShipId, index: number): string {
   const r = c[ship].rooms[index], capture = c.boarding.capture[ship][index];
-  const hazards = [r.fire > .01 ? 'fire' : '', r.breach > .01 ? 'breach' : '', r.water > .05 ? `${Math.round(r.water * 100)}% flooded` : '', capture.captured ? 'captured' : ''].filter(Boolean);
+  const hazards = [r.fire > .01 ? 'fire' : '', r.breach > .01 ? 'breach' : '', r.water > .05 ? `${Math.round(r.water * 100)}% flooded` : '', capture.captured ? 'captured' : '', aimedAt(c, ship, index) ? 'broadside aimed here' : ''].filter(Boolean);
   const crew = c[ship].crew.concat(ship === 'player' ? c.enemy.crew : c.player.crew).filter(p => p.shipId === ship && p.room === index && p.health > 0 && !crossing(p));
   return `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}: ${Math.round(r.health)}% condition${hazards.length ? ` · ${hazards.join(', ')}` : ''}${crew.length ? ` · ${crew.map(p => p.name).join(', ')}` : ''}.`;
 }
@@ -96,7 +97,8 @@ export function tapRoom(c: Combat, ui: CommandUI, ship: ShipId, index: number, f
   if (c.result) return outcome(c, ui, false, 'rejected', 'The battle is over.', 'error');
   if (!Number.isInteger(index) || index < 0 || index > 5) return outcome(c, ui, false, 'rejected', 'That room is unavailable.', 'error');
   // A running battlefield tap only pauses. It never issues an order or changes the target.
-  if (!c.paused) { c.paused = true; return outcome(c, ui, true, 'paused', 'Paused. Give your orders, then Resume ▶.', 'info'); }
+  // Pausing to read a broadside warning must not cover it, so the pause notice is dropped then.
+  if (!c.paused) { c.paused = true; return outcome(c, ui, true, 'paused', 'Paused. Give your orders, then Resume ▶.', incomingBroadside(c)?.held === false ? undefined : 'info'); }
   syncCommands(c, ui);
   if (ui.mode === 'aim') {
     if (ship !== 'enemy') return outcome(c, ui, false, 'info', `${roomInfo(c, ship, index)} Aim at an enemy room.`, 'info');
@@ -217,17 +219,26 @@ export function guidance(c: Combat, ui: CommandUI): string {
 
 export function commandPrompt(c: Combat, ui: CommandUI): Prompt {
   const lines: { text: string; tone: Tone }[] = [];
-  const threats = playerThreats(c);
-  if (threats.length && !c.result) lines.push({ text: threatText(threats[0]), tone: 'danger' });
+  const threats = c.result ? [] : playerThreats(c), aimed = threats.find(t => t.kind === 'aimed');
+  const boarding = threats.find(t => t.kind !== 'aimed');
+  if (boarding) lines.push({ text: threatText(boarding), tone: 'danger' });
+  // A broadside comes every reload and phones show one line, so the answer to a deliberate tap goes
+  // first. (A new warning clears older feedback, so it is always seen once.)
   if (ui.feedback) lines.push({ text: ui.feedback.text, tone: ui.feedback.tone });
+  const live = !!aimed && !aimed.held && !boarding;
+  if (live) lines.push({ text: threatText(aimed), tone: 'danger' });
   const p = findOwned(c, ui.selectedId);
   if (p && !c.result) lines.push({ text: pirateStatus(c, p, ui.mode), tone: 'guide' });
+  if (aimed && !live) lines.push({ text: threatText(aimed), tone: aimed.held ? 'info' : 'danger' });
   lines.push({ text: guidance(c, ui), tone: 'guide' });
   return { primary: lines[0], secondary: lines[1]?.text ?? '' };
 }
 
 /** Accessible label that matches what a tap on this room will actually do. */
 export function roomLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number, visibleId?: string | null): string {
+  return actionLabel(c, ui, ship, index, visibleId) + (aimedAt(c, ship, index) ? ' · broadside aimed here' : '');
+}
+function actionLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number, visibleId?: string | null): string {
   const name = `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}`;
   if (c.result) return `${name} (battle over)`;
   if (!c.paused) return `Pause battle (${name})`;
