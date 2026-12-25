@@ -14,7 +14,7 @@ import { mountBoarding } from './boarding-view';
 import { createPortStock, quotePurchase, purchase } from './port';
 import { mountPort } from './port-view';
 import { deriveModifiers } from './equipment';
-import { chooseBoard, chooseCancel, chooseRetreat, commandPrompt, createCommandUI, roomLabel, selectCrew, selectSystem, syncCommands, tapRoom, type CommandUI, type Outcome } from './commands';
+import { allHands, awayFromPost, chooseBoard, chooseCancel, chooseRetreat, commandPrompt, createCommandUI, makePost, roomLabel, selectCrew, selectSystem, syncCommands, tapRoom, type CommandUI, type Outcome } from './commands';
 import { firstVisibleHook, hookTipText } from './threats';
 import { systemLabel, systemReadout } from './readouts';
 import { describeSave, hydrateRun, VoyageStore, type LoadResult, type StorageLike } from './save';
@@ -98,8 +98,10 @@ export function createApp(env: AppEnv): AppHandle {
   /** One logical transition → one checkpoint. Terminal outcomes retire the save. */
   function checkpoint() {
     if (!run) return;
-    const ok = store.checkpoint(run);
-    saveFailed = !ok && !run.terminalOutcome;
+    showSaved(store.checkpoint(run) || !!run.terminalOutcome);
+  }
+  function showSaved(ok: boolean) {
+    saveFailed = !ok;
     const status = $('#save-status'); if (status) status.textContent = saveFailed ? '⚠ Not saving' : '';
   }
 
@@ -336,7 +338,7 @@ export function createApp(env: AppEnv): AppHandle {
   function showHelp(opener?: HTMLElement) {
     if (modal) return;
     pause();
-    overlay(`<p class="eyebrow">A CAPTAIN’S FIELD GUIDE</p><h2 id="dialog-title">Command the chaos.</h2><div class="help-grid"><div><b>01 / Goal</b><p>Sail east and sink the Pale Sovereign at depth 6. Fog advances only when you sail; two fog contacts end the voyage.</p></div><div><b>02 / Pause & orders</b><p>Battles open paused. Tap the battlefield while running to pause; taps never give orders while running. Select a pirate, then one of your rooms. Resume ▶ to act. Space also pauses.</p></div><div><b>03 / Aim</b><p>Tap ✹ Cannons, then an enemy room. Cannons fire there every time they charge. Only an aim order changes the target.</p></div><div><b>04 / Boarders</b><p>A lone boarder captures a room in 3s and stops its system. Send crew to the threatened room; control returns when no boarder remains. Crew orders lets your pirates board and retreat.</p></div><div><b>05 / Broadsides</b><p>The gauge over the enemy Cannons shows their charge. For the last 4s the target room is marked AIMED. A pirate standing there braces it, halving the fire and breach risk. Power Sails before it lands to dodge.</p></div><div><b>06 / Power</b><p>Six power total. Use − then +. The rail shows what each system really does and the main thing slowing it; tap it for the fix.</p></div><div><b>07 / Chart key</b><p>☠ Battle · ◇ Encounter · ☼ Port · ♛ Boss · ▧ Fog · ┄ Treacherous +2 fog.</p></div></div><p class="story help-traits">Rook reloads faster at Cannons, Nell repairs faster, Vesper boosts the Ward-witch. Each battle starts with them at those stations; recruits start in Quarters. Every pirate wears one mark (▲ ● ◆ ■ ★ with an initial) on their card and on the ship. Pirates remember fires, wounds, wins and hard choices: low loyalty and low morale breed mutiny, shown on the chart. Open Crew there to see bonds (∞) and grudges (⚔).</p><div class="dialog-actions"><button id="close" class="primary">Aye, captain →</button>${run ? `<button class="secondary" id="to-title">Save &amp; return to title</button>` : ''}</div>${screen === 'battle' ? '<p class="modal-foot">Returning to the title keeps this battle’s opening: Continue restarts it paused.</p>' : ''}`, opener);
+    overlay(`<p class="eyebrow">A CAPTAIN’S FIELD GUIDE</p><h2 id="dialog-title">Command the chaos.</h2><div class="help-grid"><div><b>01 / Goal</b><p>Sail east and sink the Pale Sovereign at depth 6. Fog advances only when you sail; two fog contacts end the voyage.</p></div><div><b>02 / Pause & orders</b><p>Battles open paused. Tap the battlefield while running to pause; taps never give orders while running. Select a pirate, then one of your rooms. All hands appears when someone is off their post and sends everyone free back. Resume ▶ to act. Space also pauses.</p></div><div><b>03 / Aim</b><p>Tap ✹ Cannons, then an enemy room. Cannons fire there every time they charge. Only an aim order changes the target.</p></div><div><b>04 / Boarders</b><p>A lone boarder captures a room in 3s and stops its system. Send crew to the threatened room; control returns when no boarder remains. Crew orders lets your pirates board and retreat.</p></div><div><b>05 / Broadsides</b><p>The gauge over the enemy Cannons shows their charge. For the last 4s the target room is marked AIMED. A pirate standing there braces it, halving the fire and breach risk. Power Sails before it lands to dodge.</p></div><div><b>06 / Power</b><p>Six power total. Use − then +. The rail shows what each system really does and the main thing slowing it; tap it for the fix.</p></div><div><b>07 / Chart key</b><p>☠ Battle · ◇ Encounter · ☼ Port · ♛ Boss · ▧ Fog · ┄ Treacherous +2 fog.</p></div></div><p class="story help-traits">Rook reloads faster at Cannons, Nell repairs faster, Vesper boosts the Ward-witch. Each battle starts with them at those posts, recruits in Quarters; Crew orders → Make this their post gives anyone another room. Every pirate wears one mark (▲ ● ◆ ■ ★ with an initial) on their card and on the ship. Pirates remember fires, wounds, wins and hard choices: low loyalty and low morale breed mutiny, shown on the chart. Open Crew there to see bonds (∞) and grudges (⚔).</p><div class="dialog-actions"><button id="close" class="primary">Aye, captain →</button>${run ? `<button class="secondary" id="to-title">Save &amp; return to title</button>` : ''}</div>${screen === 'battle' ? '<p class="modal-foot">Returning to the title keeps this battle’s opening: Continue restarts it paused.</p>' : ''}`, opener);
     $('#close')!.addEventListener('click', closeModal);
     $('#to-title')?.addEventListener('click', () => { closeModalSilently(); renderStart(); });
   }
@@ -356,7 +358,7 @@ export function createApp(env: AppEnv): AppHandle {
     app.innerHTML = header() + `<main class="battle-screen">
       <div class="battle-status"><div class="ship-status"><span class="status-label">${emblemSvg(SHIPS.wayward.emblem, 12)} WAYWARD</span><span class="hull-bar"><i id="player-hull-bar"></i></span><b id="player-hull"></b><span class="ward-label" id="player-ward"></span></div><div class="time-label" id="battle-time">00:00</div><div class="ship-status enemy-status"><span class="status-label">${emblemSvg(enemyShip.emblem, 12)} ${enemyShip.label.replace(/^THE /, '')}</span><span class="hull-bar"><i id="enemy-hull-bar"></i></span><b id="enemy-hull"></b><span class="ward-label" id="enemy-ward"></span></div></div>
       <div class="battlefield" id="battlefield"><canvas id="battle-canvas" aria-label="Side-on cutaway view of your ship on the left and the enemy ship on the right"></canvas><div id="room-controls"></div><div class="pause-banner" id="pause-banner" aria-hidden="true"><span>Ⅱ PAUSED</span></div></div>
-      <div class="command-strip"><p id="command-hint" aria-live="polite"><b id="hint-primary"></b><span id="hint-secondary"></span></p><span class="charge-badge" id="charge-badge"></span><span class="last-event" id="last-event"></span><button class="orders-button" id="boarding-orders" aria-haspopup="dialog">Crew orders</button><button class="resume" id="pause">Resume ▶</button></div>
+      <div class="command-strip"><p id="command-hint" aria-live="polite"><b id="hint-primary"></b><span id="hint-secondary"></span></p><span class="charge-badge" id="charge-badge"></span><span class="last-event" id="last-event"></span><button class="orders-button all-hands" id="all-hands" hidden>All hands</button><button class="orders-button" id="boarding-orders" aria-haspopup="dialog">Crew orders</button><button class="resume" id="pause">Resume ▶</button></div>
       <div class="crew-roster" style="--crew-count:${player.crew.length}" aria-label="Crew">${player.crew.map((p, i) => `<button class="crew-card" data-crew="${esc(p.id)}" data-mark="${marks.get(p.id) ?? ''}" aria-pressed="false" style="--crew-color:${crewColors[i % 5]}"><span class="crew-avatar" aria-hidden="true"><span class="crew-mark">${markSvg(pirateMark(p.name, marks.get(p.id) ?? 'circle'), 18)}</span></span><span class="crew-name" id="crew-name-${i}"></span><span class="crew-trait" id="crew-trait-${i}"></span><span class="crew-location" id="crew-location-${i}"></span><span class="crew-vitals"><span class="crew-hp" id="crew-health-${i}"></span><span class="crew-morale" id="crew-morale-${i}"></span></span><span class="morale-track"><i id="morale-${i}"></i></span></button>`).join('')}</div>
       <div class="power-rail"><div class="power-budget"><small>POWER</small><strong id="power-free">0<span>/6</span></strong></div>${SYSTEMS.map(s => `<div class="system" data-system="${s}"><button class="power-step" data-power="${s}" data-delta="-1" aria-label="Remove power from ${labels[s]}">−</button><button class="system-label" data-select-system="${s}" aria-label="${esc(systemLabel(battle!, s))}"><span class="sym">${symbols[s]}</span><strong><span class="long">${labels[s]}</span><span class="short">${shortLabels[s]}</span></strong><small><b id="system-value-${s}"></b><span class="unit" id="system-unit-${s}"></span></small><em class="system-cause" id="system-cause-${s}"></em><span class="power-pips" id="pips-${s}"></span></button><button class="power-step" data-power="${s}" data-delta="1" aria-label="Add power to ${labels[s]}">+</button></div>`).join('')}</div>
       <section class="coach" id="coach" hidden aria-labelledby="coach-title" aria-live="polite"><div class="coach-text"><b id="coach-title"></b> <span id="coach-body"></span> <em id="coach-example"></em></div><div class="coach-actions"><button class="primary" id="coach-ok">Got it</button><button class="secondary" id="coach-skip">Skip tips</button></div></section></main>`;
@@ -382,6 +384,7 @@ export function createApp(env: AppEnv): AppHandle {
     app.querySelectorAll<HTMLButtonElement>('[data-crew]').forEach(b => b.addEventListener('click', () => act(c => selectCrew(c, ui, b.dataset.crew!))));
     app.querySelectorAll<HTMLButtonElement>('[data-select-system]').forEach(b => b.addEventListener('click', () => act(c => selectSystem(c, ui, b.dataset.selectSystem as System))));
     app.querySelectorAll<HTMLButtonElement>('[data-power]').forEach(b => b.addEventListener('click', () => { if (!battle || battle.result) return; pause(); allocate(player, b.dataset.power as System, Number(b.dataset.delta)); ui.feedback = null; updateBattleUI(); }));
+    $('#all-hands')!.addEventListener('click', () => act(c => allHands(c, ui, features)));
     $('#boarding-orders')!.addEventListener('click', event => showBoarding(event.currentTarget as HTMLElement));
     $('#coach-ok')!.addEventListener('click', () => dismissCoach(false));
     $('#coach-skip')!.addEventListener('click', () => dismissCoach(true));
@@ -448,6 +451,7 @@ export function createApp(env: AppEnv): AppHandle {
       selectCrew: id => { if (battle) { const pirate = battle.player.crew.find(p => p.id === id); if (pirate && ui.selectedId === id) return; selectCrew(battle, ui, id); updateBattleUI(); } },
       setMode: () => { if (!battle) return; const result = chooseBoard(battle, ui); if (result.ok) { closeModal(); draw(); } else updateBattleUI(); },
       retreat: () => { if (!battle) return; const result = chooseRetreat(battle, ui, features); if (result.ok) closeModal(); else updateBattleUI(); },
+      makePost: () => { if (!battle || !run) return; if (makePost(battle, ui).ok) showSaved(store.updatePosts(run.player.crew)); updateBattleUI(); },
       cancel: () => { if (!battle) return; const result = chooseCancel(battle, ui); if (result.ok) closeModal(); else updateBattleUI(); },
     });
     $('#close')!.addEventListener('click', closeModal);
@@ -518,6 +522,14 @@ export function createApp(env: AppEnv): AppHandle {
     const prompt = commandPrompt(c, ui);
     set('hint-primary', prompt.primary.text); set('hint-secondary', prompt.secondary);
     const hint = $('#command-hint'); if (hint && hint.dataset.tone !== prompt.primary.tone) hint.dataset.tone = prompt.primary.tone;
+    // Only the hint gives way to All hands: Crew orders and Resume keep their place, so a second tap as it
+    // leaves lands on the hint, never on Resume.
+    const muster = $<HTMLButtonElement>('#all-hands'), away = awayFromPost(c);
+    if (muster) {
+      if (muster.hidden !== !away.length) { if (!away.length && doc.activeElement === muster) $('#pause')?.focus({ preventScroll: true }); muster.hidden = !away.length; }
+      const label = `All hands: send crew back to their posts (${away.map(p => p.name).join(', ')} away)`;
+      if (away.length && muster.getAttribute('aria-label') !== label) muster.setAttribute('aria-label', label);
+    }
     set('last-event', c.events.at(-1) || '');
     set('charge-badge', `✹ ${Math.floor(player.charge * 100)}%`);
     player.crew.forEach((p, i) => {
