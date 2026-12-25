@@ -7,6 +7,7 @@
  * SVG strings for the DOM and matching Canvas paths for the battlefield.
  */
 import type { NodeKind } from './chart';
+import type { JobKind } from './enemy-crew';
 
 export type ShipIdentityId = 'wayward' | 'black-fin' | 'salvage' | 'pale-sovereign';
 export type EmblemId = 'compass-anchor' | 'fin' | 'crossed-hooks' | 'bone-crown';
@@ -118,5 +119,29 @@ export function drawEnemyBadge(ctx: CanvasRenderingContext2D, cx: number, cy: nu
   for (let i = 0; i < 16; i++) { const r = i % 2 ? size * .22 : size * .5, a = i * Math.PI / 8; i ? ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r) : ctx.moveTo(r, 0); }
   ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.strokeStyle = '#071820'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(-size * .16, -size * .16); ctx.lineTo(size * .16, size * .16); ctx.moveTo(size * .16, -size * .16); ctx.lineTo(-size * .16, size * .16); ctx.stroke();
+  ctx.restore();
+}
+
+// ---- enemy jobs (#47) ---------------------------------------------------------
+/** What an enemy pirate is doing, on a 24×24 grid. One colour for all: only the shape carries the meaning. */
+export const JOB_SYMBOL: Readonly<Record<JobKind, { name: string; fill?: string; stroke?: string }>> = {
+  repel: { name: 'crossed swords', stroke: 'M5 5 L19 19 M19 5 L5 19 M4 14 L10 20 M20 14 L14 20' },
+  fire: { name: 'flame', fill: 'M13 1 C14 7 20 9 20 15.5 A8 7.5 0 0 1 4 15.5 C4 11.5 7 10 7 6 C9.5 7 10.5 9 10.5 10.5 C12.5 8 13.5 5 13 1 Z' },
+  breach: { name: 'waves', stroke: 'M3 9 Q7.5 3 12 9 T21 9 M3 18 Q7.5 12 12 18 T21 18' },
+  repair: { name: 'hammer', fill: 'M4 3 H17 L21 7 V10 H4 Z M10 10 H14.5 V22 H10 Z' },
+  post: { name: 'eye', stroke: 'M2 12 Q12 2 22 12 Q12 22 2 12 Z', fill: 'M12 8.5 A3.5 3.5 0 1 1 11.99 8.5 Z' },
+  rest: { name: 'letter Z', stroke: 'M6 5 H18 L6 19 H18' },
+};
+const JOB_INK = '#fff3d2', JOB_PLATE = '#071820';
+export function jobSvg(kind: JobKind, size = 16): string {
+  const { fill, stroke } = JOB_SYMBOL[kind];
+  return `<svg class="job-symbol" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${fill ? `<path d="${fill}" fill="currentColor"/>` : ''}${stroke ? `<path d="${stroke}" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>` : ''}</svg>`;
+}
+export function drawJobSymbol(ctx: CanvasRenderingContext2D, kind: JobKind, cx: number, cy: number, size: number) {
+  const { fill, stroke } = JOB_SYMBOL[kind], inner = size - 3;
+  ctx.save(); ctx.fillStyle = JOB_PLATE; ctx.fillRect(cx - size / 2, cy - size / 2, size, size);
+  ctx.translate(cx - inner / 2, cy - inner / 2); ctx.scale(inner / 24, inner / 24);
+  ctx.fillStyle = ctx.strokeStyle = JOB_INK; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  if (typeof Path2D !== 'undefined') { if (fill) ctx.fill(new Path2D(fill)); if (stroke) ctx.stroke(new Path2D(stroke)); }
   ctx.restore();
 }

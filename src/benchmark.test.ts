@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCombat, makeShip, seeded } from './combat';
-import { BENCHMARK, formatSummaries, POLICIES, runBenchmark, runFight, runVoyage, seedRange, visibleThreatRooms } from './benchmark';
+import { BENCHMARK, formatSummaries, formatTargeting, POLICIES, runBenchmark, runFight, runTargeting, runVoyage, seedRange, visibleThreatRooms } from './benchmark';
 
 // Fast slice of the full benchmark (`npm run benchmark` runs seeds 1–100 twice).
 describe('combat balance benchmark runner (#15)', () => {
@@ -53,5 +53,20 @@ describe('combat balance benchmark runner (#15)', () => {
     expect(visibleThreatRooms(c)).toEqual([]);
     c.player.rooms[5].fire = .5; c.enemy.crew[0].shipId = 'player'; c.enemy.crew[0].room = 2;
     expect(visibleThreatRooms(c)).toEqual([2, 5]);
+  });
+});
+
+describe('targeting comparison (#47)', () => {
+  const rows = runTargeting(seedRange(1, 4));
+  it('wins every fight without boarding, whichever room the cannons stay on', () => {
+    expect(rows.map(r => [r.boss, r.target])).toEqual([false, true].flatMap(boss => [0, 1, 2, 3, 4, 5].map(target => [boss, target])));
+    expect(rows.every(r => r.wins === r.fights)).toBe(true);
+  });
+  it('aim decides whether the enemy Cannons stay guarded', () => {
+    const [cannons, ward, sails] = rows; expect(cannons.openShare).toBe(0);
+    for (const r of [ward, sails]) { expect(r.openShare).toBeGreaterThan(20); expect(r.openGap).toBeGreaterThan(5 * r.openError); expect(r.longestOpen).toBeGreaterThan(8); } // A raid needs 8 s: hook, crossing, capture.
+  });
+  it('is repeatable and clearly set apart from the voyages', () => {
+    expect(runTargeting([1]).slice(0, 2)).toEqual(runTargeting([1]).slice(0, 2)); expect(formatTargeting(rows)).toMatch(/^TARGETING COMPARISON \(single fights, not voyages/);
   });
 });

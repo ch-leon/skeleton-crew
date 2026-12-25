@@ -1,6 +1,7 @@
 import { BOARDING, allCrew, createBoarding, fall, occupants, engaged, stationary, stepBoarding, melee, updateCapture, finalizeBoarding, shipId, type Faction, type ShipId, type Transit, type BoardingState } from './boarding';
 export { queueBoard, queueRetreat, moveCrewById, stepBoarding, finalizeBoarding, occupants } from './boarding';
 import { beginCues, emitCue, sweepCues } from './cues';
+import type { Job } from './enemy-crew';
 import { stand, walkTo } from './movement';
 export type System = 'cannons' | 'ward' | 'sails' | 'pumps';
 export type Trait = 'Gunner' | 'Mender' | 'Witch-touched' | 'None';
@@ -11,7 +12,9 @@ export interface Pirate { id: string; faction: Faction; shipId: ShipId; transit:
   /** Rooms still to enter on this walk, in order (#46). Absent while standing still. */
   route?: number[];
   /** A station the captain gave them for this voyage (#45); absent means their `homeStation`. */
-  post?: number }
+  post?: number;
+  /** Enemy pirates aboard their own ship: what they last decided to do (#47). Absent means on duty at their post. */
+  job?: Job }
 export interface Ship { hull: number; maxHull: number; ward: number; charge: number; hitAgo: number; power: Record<System, number>; rooms: Room[]; crew: Pirate[] }
 /** Structural snapshot seam: C derives these values; no equipment catalog logic lives here. */
 export interface CombatModifiers { weapon: { damage: number; reload: number; roomMultiplier: number }; damageControlMultiplier: number; wardCapacity: number }
@@ -27,8 +30,8 @@ export const enemyReload = (c: Combat) => c.ghost ? BROADSIDE.bossReload : BROAD
 export const aimThreshold = (c: Combat) => 1 - BROADSIDE.warning / enemyReload(c);
 export const clamp = (n: number, min = 0, max = 1) => Math.max(min, Math.min(max, n));
 export function seeded(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-/** Stable home stations for the original crew; recruits start in Quarters. */
-export const HOME_STATIONS: Readonly<Record<string, number>> = { rook: 0, nell: 3, vesper: 1 };
+/** Stable home stations for the original crew and for enemy crews; recruits start in Quarters. */
+export const HOME_STATIONS: Readonly<Record<string, number>> = { rook: 0, nell: 3, vesper: 1, 'enemy-0': 4, 'enemy-1': 0, 'enemy-2': 1 };
 export const RECRUIT_STATION = 5;
 export function homeStation(p: Pick<Pirate, 'id'>): number { return HOME_STATIONS[p.id] ?? RECRUIT_STATION; }
 /** Where a pirate belongs: the post the captain gave them, or their home station. */
@@ -48,7 +51,10 @@ export function makeShip(hull = 180, withCrew = true): Ship {
 }
 export function createCombat(player: Ship, ghost = false, rng = Math.random, modifiers: CombatModifiers = DEFAULT_COMBAT_MODIFIERS): Combat {
   const enemy = makeShip(ghost ? 170 : 130, false);
-  enemy.crew = Array.from({ length: ghost ? BOARDING.bossDefenders : BOARDING.defenders }, (_, i) => ({ id: `enemy-${i}`, faction: 'enemy', shipId: 'enemy', transit: null, name: ['Brine', 'Keel', 'Wraith'][i], trait: 'None', room: i === 0 ? 4 : i - 1, destination: i === 0 ? 4 : i - 1, travel: 0, morale: BOARDING.defenderMorale, health: BOARDING.defenderHealth }));
+  enemy.crew = Array.from({ length: ghost ? BOARDING.bossDefenders : BOARDING.defenders }, (_, i): Pirate => {
+    const id = `enemy-${i}`, room = homeStation({ id });
+    return { id, faction: 'enemy', shipId: 'enemy', transit: null, name: ['Brine', 'Keel', 'Wraith'][i], trait: 'None', room, destination: room, travel: 0, morale: BOARDING.defenderMorale, health: BOARDING.defenderHealth };
+  });
   enemy.power = { cannons: 2, ward: 1, sails: ghost ? 1 : 0, pumps: 1 };
   player.rooms = makeShip().rooms; player.ward = modifiers.wardCapacity; player.charge = 0; player.hitAgo = 9;
   // Each battle opens with every owned pirate back at its post: the home station (#13), or a room given in Crew orders (#45). The

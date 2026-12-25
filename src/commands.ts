@@ -11,6 +11,7 @@
 import { homeStation, incomingBroadside, postOf, ROOM_NAMES, type Combat, type Pirate, type System } from './combat';
 import { cancelBoard, engaged, stationary, type CommandMode, type ShipId } from './boarding';
 import { routeRoomOrder, type FeatureAdapters } from './contracts';
+import { jobText, openPosts } from './enemy-crew';
 import { arrivalSeconds, tripOf } from './movement';
 import { systemInfo } from './readouts';
 import { isNewAlert, playerThreats, threatKey, threatText } from './threats';
@@ -66,7 +67,12 @@ export function roomInfo(c: Combat, ship: ShipId, index: number): string {
   const r = c[ship].rooms[index], capture = c.boarding.capture[ship][index];
   const hazards = [r.fire > .01 ? 'fire' : '', r.breach > .01 ? 'breach' : '', r.water > .05 ? `${Math.round(r.water * 100)}% flooded` : '', capture.captured ? 'captured' : '', aimedAt(c, ship, index) ? 'broadside aimed here' : ''].filter(Boolean);
   const crew = c[ship].crew.concat(ship === 'player' ? c.enemy.crew : c.player.crew).filter(p => p.shipId === ship && p.room === index && p.health > 0 && !crossing(p));
-  return `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}: ${Math.round(r.health)}% condition${hazards.length ? ` · ${hazards.join(', ')}` : ''}${crew.length ? ` · ${crew.map(p => p.name).join(', ')}` : ''}.`;
+  return `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}: ${Math.round(r.health)}% condition${hazards.length ? ` · ${hazards.join(', ')}` : ''}${crew.length ? ` · ${crew.map(p => p.name).join(', ')}` : ''}${ship === 'enemy' ? openPosts(c).filter(o => o.post === index).map(o => ` · ${o.pirate.name} has left: ${jobText(o.job)}`).join('') : ''}.`;
+}
+/** "Cannons unguarded: Keel is putting out a fire in Ward-witch." (#47); empty while every enemy post is held. */
+function openPostText(c: Combat): string {
+  const left = openPosts(c);
+  return left.length === 1 ? `${room(left[0].post)} unguarded: ${left[0].pirate.name} is ${jobText(left[0].job)}.` : left.length ? `${listNames(left.map(o => room(o.post)))} unguarded.` : '';
 }
 
 /** Clears prompts that no longer match the simulation: incapacitation, landing, new alerts. */
@@ -269,7 +275,7 @@ export function pirateStatus(c: Combat, p: Pirate, mode: CommandMode): string {
     return t.retreat ? `${p.name}: retreat queued, waiting for the hook.` : `${p.name}: boarding enemy ${room(t.destinationRoom)} queued${cooldown > 0 ? ` · hook ready in ${Math.ceil(cooldown)}s` : ''}. Cancel in Crew orders.`;
   }
   if (!home(p)) return p.travel > 0 ? `${p.name} aboard the enemy, moving to enemy ${room(p.destination)}${walkText(c, p)}.` : `${p.name} aboard the enemy in ${room(p.room)} → tap an enemy room to move, or Retreat in Crew orders.`;
-  if (mode === 'board') return `Board with ${p.name}: tap an enemy room. Cannon target stays enemy ${room(c.target)}.`;
+  if (mode === 'board') return `Board with ${p.name}: tap an enemy room. ${openPostText(c) || `Cannon target stays enemy ${room(c.target)}.`}`;
   if (p.travel > 0) return `${p.name} moving to ${room(p.destination)}${walkText(c, p)}.`;
   return `${p.name} in ${room(p.room)} → tap one of your rooms to move them, or open Crew orders.`;
 }
@@ -305,7 +311,8 @@ export function commandPrompt(c: Combat, ui: CommandUI): Prompt {
 
 /** Accessible label that matches what a tap on this room will actually do. */
 export function roomLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number, visibleId?: string | null): string {
-  return actionLabel(c, ui, ship, index, visibleId) + (aimedAt(c, ship, index) ? ' · broadside aimed here' : '');
+  return actionLabel(c, ui, ship, index, visibleId) + (aimedAt(c, ship, index) ? ' · broadside aimed here' : '')
+    + (ship === 'enemy' && openPosts(c).some(o => o.post === index) ? ' · unguarded' : '');
 }
 function actionLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number, visibleId?: string | null): string {
   const name = `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}`;

@@ -8,6 +8,7 @@ npm run benchmark                                  # seeds 1–100, every policy
 npm run benchmark -- --seeds 1-20 --policy original-stations,threat-response
 npm run benchmark -- --repeat 1 --json > out.json  # machine-readable
 npm run benchmark -- --items                       # adds the ISOLATED ITEM comparison
+npm run benchmark -- --no-targets                  # leaves out the TARGETING COMPARISON
 ```
 
 `npm test` only runs a two-seed slice (`src/benchmark.test.ts`) to keep the runner
@@ -62,7 +63,7 @@ when the first-listed route passes it) and **boss**. Per stage:
 - `incap` player crew incapacitations (total)
 - `fires` mean number of times a player room caught fire or was breached (including spread; new in #43)
 
-`--json` emits the same summaries (`summaries[]`, `stages.opening|second|boss`) plus the seed
+`--json` emits the same summaries (`summaries[]`, `stages.opening|second|boss`, `targeting[]`) plus the seed
 range, step, limit, repeat count and the `identical` repeat check.
 
 ## Baseline at 03c14f9 (Round 2, before Round 3 changes)
@@ -194,3 +195,72 @@ Boss fights:
   Only `threat-response` is clearly different: about 1.7 hull out of 180.
 - **What the benchmark does not show:** these policies never board or deliberately pick a way round a fire,
   which is where a captain will notice the change most. `src/movement.test.ts` covers those rules.
+
+## Targeting comparison (#47)
+
+No voyage policy ever moves the cannons off the enemy Cannons, so the tables above cannot show whether aim
+matters. This separate section does. It is printed after the voyages, is covered by the same repeat check,
+and changes none of the policy rows.
+
+- Single fights, not voyages: a fresh ship, original stations, enemy boarding on, no boarding by the player.
+- The cannons stay on one enemy room for the whole fight. Each of the six rooms meets the same seeds, against
+  the raider (two enemy pirates) and the boss (three).
+- `target%` and `guns%` are the mean condition of the room aimed at and of the enemy Cannons. `open%` is the
+  share of the fight with no enemy pirate standing in the enemy Cannons, and `longest` its longest spell in
+  seconds. `vs Cannons` is the seed-by-seed difference in `open%` from aiming at Cannons, ± one standard
+  error. `fire s` is room-seconds of fire with nobody there to fight it.
+
+## Enemy crew leave their posts (#47)
+
+Recorded on `feat/issue-47-enemy-repairs`, seeds 1–100, run twice with identical output, against main at f385d60.
+
+**Voyages: no change at all.** All 21 policy rows are identical to the baseline, digit for digit, and all seven
+policies still win 100 of 100. Every one of them aims at the enemy Cannons, where Keel stands: Keel puts out
+those fires and mends that room without leaving, exactly as before.
+
+**Aim somewhere else and it matters now.**
+
+```
+fight / enemy room aimed at        fights  win   secs  hull-  shots/m  target%  guns%  open%   vs Cannons  longest  fire s
+Raider · Cannons                      100  100  221.5    0.0     2.98     95.5   95.5    0.0            -      0.0     0.0
+Raider · Ward-witch                   100  100  208.7    0.2     2.87     72.6  100.0   38.1  +38.1 ± 0.4     32.1     7.0
+Raider · Sails                        100  100  221.5    0.5     2.98     72.7  100.0   41.8  +41.8 ± 0.6     34.6    11.6
+Raider · Bilge pumps                  100  100  221.5    0.5     2.98     70.9  100.0   46.3  +46.3 ± 0.5     34.0     7.3
+Raider · Cargo hold                   100  100  221.5    0.5     2.98     40.5  100.0   28.4  +28.4 ± 0.8      9.4    14.5
+Raider · Quarters                     100  100  221.5    0.5     2.98     37.6  100.0   38.0  +38.0 ± 1.0     15.7    20.2
+Boss · Cannons                        100  100  302.9   61.8     3.37     95.0   95.0    0.0            -      0.0     0.0
+Boss · Ward-witch                     100  100  300.3   70.2     3.54     95.1  100.0    0.0   +0.0 ± 0.0      0.0     0.0
+Boss · Sails                          100  100  300.3   70.6     3.56     73.2  100.0    0.0   +0.0 ± 0.0      0.0    10.9
+Boss · Bilge pumps                    100  100  302.4   74.5     3.56     71.2  100.0   45.1  +45.1 ± 0.6     34.2    10.7
+Boss · Cargo hold                     100  100  302.2   74.2     3.56     33.9  100.0    0.0   +0.0 ± 0.0      0.0    13.1
+Boss · Quarters                       100  100  301.9   74.2     3.55     31.2  100.0    0.0   +0.0 ± 0.0      0.0    20.6
+```
+
+The same comparison on main before the change. The enemy Cannons were never left in any fight:
+
+| Aimed at | Raider: secs before → after | Room condition | Unattended fire, s | Cannons open | Boss: secs | Room condition | Unattended fire, s | Cannons open |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Cannons | 221.5 → 221.5 | 95.5 → 95.5 | 0 → 0 | 0 → 0% | 302.9 → 302.9 | 95.0 → 95.0 | 0 → 0 | 0 → 0% |
+| Ward-witch | 197.8 → 208.7 | 35.7 → 72.6 | 211.3 → 7.0 | 0 → **38.1%** | 300.3 → 300.3 | 95.1 → 95.1 | 0 → 0 | 0 → 0% |
+| Sails | 212.4 → 221.5 | 34.2 → 72.7 | 265.5 → 11.6 | 0 → **41.8%** | 277.9 → 300.3 | 27.8 → 73.2 | 320.0 → 10.9 | 0 → 0% |
+| Bilge pumps | 209.6 → 221.5 | 34.5 → 70.9 | 101.8 → 7.3 | 0 → **46.3%** | 278.5 → 302.4 | 28.3 → 71.2 | 118.4 → 10.7 | 0 → **45.1%** |
+| Cargo hold | 211.0 → 221.5 | 36.9 → 40.5 | 142.4 → 14.5 | 0 → **28.4%** | 281.2 → 302.2 | 29.6 → 33.9 | 185.7 → 13.1 | 0 → 0% |
+| Quarters | 210.6 → 221.5 | 34.4 → 37.6 | 178.4 → 20.2 | 0 → **38.0%** | 281.8 → 301.9 | 28.0 → 31.2 | 230.8 → 20.6 | 0 → 0% |
+
+- **What aim buys.** Against the raider, hitting any room but Cannons leaves the enemy guns unguarded for 28–46%
+  of the fight, with a mean longest spell of 9–35 s; hitting Cannons never does. Against the boss only Bilge pumps does
+  it, because Wraith or Brine is nearer to the other rooms.
+- **What it costs.** Fires in empty rooms used to burn for minutes and take hull with them. They are now put out,
+  so aiming away from Cannons no longer shortens a fight: 9–12 s longer than before against the raider and
+  20–24 s against the boss (not Ward-witch, which was already guarded there), where it also costs up to 8 more
+  hull. Every target now takes about as long as Cannons, except the raider's Ward-witch, still 13 s quicker.
+- **A crew that never boards still wins** all 1,200 of these fights, and every voyage.
+- **Enemy shots do not change with the target.** Nobody boards here, and enemy guns need no gunner. Fewer shots
+  come only from a raid that captures the Cannons.
+- **What an opening is worth.** Boarders outrank every other job, so the defender comes straight back. A lone
+  raider needs 3 s: from one room away the defender usually arrives in time, from two rooms away usually not
+  (14 of 20 timings with Keel in Sails and nobody else aboard, against 0 of 20 with Keel at the guns). Simple
+  automatic raid policies tried while tuning did not capture the guns reliably, so this still takes a captain's timing.
+- **Why the raider waits.** Sending whoever was free while the usual raider was busy put a second, fresh boarder
+  on the player's ship. Crews that never board then failed to win up to 43 of 100 boss fights, so the raid waits instead.
+- Weights are in `DUTY_WEIGHTS` and thresholds in `UPKEEP` (`src/enemy-crew.ts`) for #25 and #27 to tune.

@@ -15,14 +15,17 @@
  * item comparison (`runIsolatedItems`) is the only exception and it is labelled
  * as such everywhere it is reported.
  *
+ * The targeting comparison (`runTargeting`, #47) is separate: single fights that
+ * differ only in the enemy room aimed at. It never changes the voyage rows.
+ *
  * Run `npm run benchmark` (see docs/BENCHMARK.md for options and baselines).
  */
-import { allocate, createCombat, incomingBroadside, seeded, step, type Combat, type Pirate } from './combat';
+import { allocate, createCombat, incomingBroadside, makeShip, ROOM_NAMES, seeded, step, type Combat, type Pirate } from './combat';
 import { nodeAt, passages } from './chart';
 import { commitJump, completeVisit, createRun, encounters } from './run';
 import { routeRoomOrder, type FeatureAdapters } from './contracts';
 import type { RunState } from './contracts';
-import { finalizeBoarding, moveCrewById, queueBoard, queueRetreat, stepBoarding } from './boarding';
+import { finalizeBoarding, moveCrewById, occupants, queueBoard, queueRetreat, stationary, stepBoarding } from './boarding';
 import { deriveModifiers } from './equipment';
 import { roomDistance as distance } from './movement';
 import { createPortStock, purchase, type ItemId } from './port';
@@ -138,8 +141,8 @@ function stageOf(run: RunState, seen: number): Stage {
   return node.kind === 'boss' ? 'boss' : seen === 0 ? 'opening' : 'second';
 }
 
-/** Runs one fight to a result or the active-time limit. Hazard = fire, breach, capture progress or a boarder aboard. */
-export function runFight(c: Combat, policy: Policy, seed: number, stage: Stage, features: FeatureAdapters = benchmarkFeatures): FightMetrics {
+/** Runs one fight to a result or the active-time limit. Hazard = fire, breach, capture progress or a boarder aboard. `watch` sees the battle after every step. */
+export function runFight(c: Combat, policy: Policy, seed: number, stage: Stage, features: FeatureAdapters = benchmarkFeatures, watch?: (c: Combat) => void): FightMetrics {
   let orders = 0;
   const order: OrderFn = (crewId, room) => {
     // A running battlefield tap only pauses; the order goes in on the paused battle.
@@ -160,7 +163,7 @@ export function runFight(c: Combat, policy: Policy, seed: number, stage: Stage, 
   const limit = Math.round(BENCHMARK.maxSeconds / BENCHMARK.dt);
   for (let i = 0; i < limit && !c.result; i++) {
     policy.react?.(c, order);
-    step(c, BENCHMARK.dt);
+    step(c, BENCHMARK.dt); watch?.(c);
     const now = c.boarding.capture.player.map(x => x.captured);
     captures += now.filter((v, r) => v && !captured[r]).length; captured = now;
     const awake = c.player.crew.map(p => p.health > 0);
@@ -252,6 +255,56 @@ export function runIsolatedItems(seeds: number[], policy: Policy = POLICIES.find
   }));
 }
 
+/**
+ * TARGETING COMPARISON (#47): single fights, NOT voyages. The voyage policies never move the cannons off the
+ * enemy Cannons, so they cannot show whether aim matters. Here the original stations hold a fresh ship, nobody
+ * boards, and the cannons stay on one enemy room for the whole fight. Each target meets the same seeds.
+ */
+export interface TargetFight {
+  seed: number; result: FightMetrics['result']; seconds: number; hullLoss: number;
+  /** Broadsides the enemy fired. */
+  shots: number;
+  /** Mean condition of the room aimed at and of the enemy Cannons, 0-100. */
+  targetHealth: number; gunHealth: number;
+  /** Seconds the enemy Cannons had no conscious enemy pirate standing in them, and the longest such spell. */
+  gunsOpen: number; longestOpen: number;
+  /** Room-seconds of fire with no conscious enemy pirate standing in the room. */
+  unattendedFire: number;
+}
+export interface TargetSummary { boss: boolean; target: number; fights: number; wins: number; seconds: number; hullLoss: number; shotsPerMinute: number; targetHealth: number; gunHealth: number;
+  /** Share of the fight, in per cent, with nobody at the enemy Cannons; `openGap` is the mean difference from aiming at Cannons on the same seed, with its standard error. */
+  openShare: number; openGap: number; openError: number; longestOpen: number; unattendedFire: number }
+export function runTargetFight(seed: number, boss: boolean, target: number): TargetFight {
+  const c = createCombat(makeShip(), boss, seeded(seed)); c.target = target;
+  let shots = 0, charge = 0, targetHealth = 0, gunHealth = 0, open = 0, spell = 0, longest = 0, unattended = 0, ticks = 0;
+  const attended = (room: number) => occupants(c, 'enemy', room).some(p => p.faction === 'enemy' && p.health > 0 && stationary(p));
+  const fight = runFight(c, POLICIES.find(p => p.id === 'original-stations')!, seed, boss ? 'boss' : 'opening', benchmarkFeatures, () => {
+    if (c.result) return; // The end of a fight moves everyone.
+    ticks++; if (c.enemy.charge < charge) shots++; charge = c.enemy.charge;
+    targetHealth += c.enemy.rooms[target].health; gunHealth += c.enemy.rooms[CANNONS].health;
+    if (attended(CANNONS)) spell = 0; else { open++; spell++; longest = Math.max(longest, spell); }
+    c.enemy.rooms.forEach((r, room) => { if (r.fire > 0 && !attended(room)) unattended++; });
+  });
+  const seconds = (n: number) => round(n * BENCHMARK.dt);
+  return { seed, result: fight.result, seconds: fight.activeSeconds, hullLoss: fight.hullLoss, shots, targetHealth: targetHealth / ticks, gunHealth: gunHealth / ticks, gunsOpen: seconds(open), longestOpen: seconds(longest), unattendedFire: seconds(unattended) };
+}
+export function runTargeting(seeds: number[]): TargetSummary[] {
+  return [false, true].flatMap(boss => {
+    const byTarget = ROOM_NAMES.map((_, target) => seeds.map(seed => runTargetFight(seed, boss, target)));
+    const share = (f: TargetFight) => f.gunsOpen / f.seconds * 100;
+    return byTarget.map((fights, target): TargetSummary => {
+      const mean = (f: (x: TargetFight) => number) => fights.reduce((sum, x) => sum + f(x), 0) / fights.length;
+      const gaps = fights.map((f, i) => share(f) - share(byTarget[CANNONS][i])), gap = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+      const variance = gaps.length > 1 ? gaps.reduce((sum, g) => sum + (g - gap) ** 2, 0) / (gaps.length - 1) : 0;
+      return {
+        boss, target, fights: fights.length, wins: fights.filter(f => f.result === 'win').length, seconds: round(mean(f => f.seconds)), hullLoss: round(mean(f => f.hullLoss)),
+        shotsPerMinute: Math.round(mean(f => f.shots / f.seconds * 60) * 100) / 100, targetHealth: round(mean(f => f.targetHealth)), gunHealth: round(mean(f => f.gunHealth)),
+        openShare: round(mean(share)), openGap: round(gap), openError: round(Math.sqrt(variance / gaps.length)), longestOpen: round(mean(f => f.longestOpen)), unattendedFire: round(mean(f => f.unattendedFire)),
+      };
+    });
+  });
+}
+
 const pad = (value: string | number, width: number) => String(value).padStart(width);
 /** Stable, diff-friendly text table. */
 export function formatSummaries(summaries: PolicySummary[], title = 'FULL VOYAGES'): string {
@@ -262,5 +315,13 @@ export function formatSummaries(summaries: PolicySummary[], title = 'FULL VOYAGE
     const x = s.stages[stage];
     lines.push(`${`${s.label} · ${stage}`.padEnd(62)}${pad(x.fights, 7)}${pad(x.wins, 5)}${pad(x.losses, 5)}${pad(x.timeouts, 5)}${pad(x.meanSeconds.toFixed(1), 7)}${pad(x.meanHullLoss.toFixed(1), 7)}${pad(x.captures, 6)}${pad(x.meanFirstHazard === null ? '-' : x.meanFirstHazard.toFixed(1), 8)}${pad(x.hazardFree, 6)}${pad(x.incapacitations, 7)}${pad(x.meanHazards.toFixed(1), 7)}`);
   }
+  return lines.join('\n');
+}
+export function formatTargeting(rows: TargetSummary[]): string {
+  const lines = ['TARGETING COMPARISON (single fights, not voyages: fresh ship, original stations, cannons on one enemy room all fight, no player boarding)',
+    `${'fight / enemy room aimed at'.padEnd(34)}${pad('fights', 7)}${pad('win', 5)}${pad('secs', 7)}${pad('hull-', 7)}${pad('shots/m', 9)}${pad('target%', 9)}${pad('guns%', 7)}${pad('open%', 7)}${pad('vs Cannons', 13)}${pad('longest', 9)}${pad('fire s', 8)}`];
+  for (const r of rows) lines.push(`${`${r.boss ? 'Boss' : 'Raider'} · ${ROOM_NAMES[r.target]}`.padEnd(34)}${pad(r.fights, 7)}${pad(r.wins, 5)}${pad(r.seconds.toFixed(1), 7)}${pad(r.hullLoss.toFixed(1), 7)}${pad(r.shotsPerMinute.toFixed(2), 9)}${pad(r.targetHealth.toFixed(1), 9)}${pad(r.gunHealth.toFixed(1), 7)}${pad(r.openShare.toFixed(1), 7)}${pad(r.target === CANNONS ? '-' : `${r.openGap >= 0 ? '+' : ''}${r.openGap.toFixed(1)} ± ${r.openError.toFixed(1)}`, 13)}${pad(r.longestOpen.toFixed(1), 9)}${pad(r.unattendedFire.toFixed(1), 8)}`);
+  lines.push('target%/guns%: mean condition of the aimed room / enemy Cannons. open%: share of the fight with no enemy pirate standing in the enemy Cannons;',
+    'vs Cannons: paired difference on the same seeds, ± one standard error. longest: longest open spell, seconds. fire s: room-seconds of fire nobody was fighting.');
   return lines.join('\n');
 }

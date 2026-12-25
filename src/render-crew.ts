@@ -1,7 +1,8 @@
-import { drawEnemyBadge, drawMark, pirateMark, type MarkShape } from './identity';
+import { drawEnemyBadge, drawJobSymbol, drawMark, pirateMark, type MarkShape } from './identity';
 import { allCrew, BOARDING, engaged, type ShipId } from './boarding';
 import { drawPirateArt } from './battle-art';
 import { clamp, type Combat, type Pirate } from './combat';
+import { jobOf } from './enemy-crew';
 import { STEP_SECONDS, tripOf, walking, type Trip } from './movement';
 import type { Box } from './render';
 
@@ -112,7 +113,11 @@ function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selec
   const badgeSize = Math.min(20, Math.max(14, height * .5));
   badges.push(() => {
     ctx.save(); ctx.globalAlpha = p.health > 0 ? 1 : .43;
-    if (p.faction === 'enemy') drawEnemyBadge(ctx, badgeX, feetY - 5, 12, color);
+    if (p.faction === 'enemy') {
+      drawEnemyBadge(ctx, badgeX, feetY - 5, 12, color);
+      // Stacked on their badge, below the room name even on the shortest deck.
+      const job = jobOf(p); if (job) drawJobSymbol(ctx, job.kind, badgeX, feetY - 11 - badgeSize / 2, badgeSize);
+    }
     else if (mark) drawMark(ctx, pirateMark(p.name, mark), badgeX, feetY - 5, badgeSize, color);
     else { ctx.fillStyle = color; ctx.fillRect(badgeX - 1, feetY - 4, 3, 3); }
     ctx.restore();
