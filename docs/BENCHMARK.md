@@ -9,6 +9,7 @@ npm run benchmark -- --seeds 1-20 --policy original-stations,threat-response
 npm run benchmark -- --repeat 1 --json > out.json  # machine-readable
 npm run benchmark -- --items                       # adds the ISOLATED ITEM comparison
 npm run benchmark -- --no-targets                  # leaves out the TARGETING COMPARISON
+npm run benchmark -- --no-sickbay                  # leaves out the SICK BAY COMPARISON
 ```
 
 `npm test` only runs a two-seed slice (`src/benchmark.test.ts`) to keep the runner
@@ -63,7 +64,7 @@ when the first-listed route passes it) and **boss**. Per stage:
 - `incap` player crew incapacitations (total)
 - `fires` mean number of times a player room caught fire or was breached (including spread; new in #43)
 
-`--json` emits the same summaries (`summaries[]`, `stages.opening|second|boss`, `targeting[]`) plus the seed
+`--json` emits the same summaries (`summaries[]`, `stages.opening|second|boss`, `targeting[]`, `sickBay[]`) plus the seed
 range, step, limit, repeat count and the `identical` repeat check.
 
 ## Baseline at 03c14f9 (Round 2, before Round 3 changes)
@@ -264,3 +265,64 @@ The same comparison on main before the change. The enemy Cannons were never left
 - **Why the raider waits.** Sending whoever was free while the usual raider was busy put a second, fresh boarder
   on the player's ship. Crews that never board then failed to win up to 43 of 100 boss fights, so the raid waits instead.
 - Weights are in `DUTY_WEIGHTS` and thresholds in `UPKEEP` (`src/enemy-crew.ts`) for #25 and #27 to tune.
+
+## Sick bay comparison (#50)
+
+No voyage policy ever sends anyone to Quarters, so the tables above cannot show whether healing there is worth
+anything, or whether hiding there wins. This separate section does. It is printed last, is covered by the same
+repeat check, and changes none of the policy rows. It has its own policies, plus `original-stations` as the control:
+
+| ID | Orders |
+| --- | --- |
+| `all-quarters` | Everyone → Quarters on the opening pause, and they stay there. |
+| `all-quarters-power` | The same, with power 3 Cannons / 3 Ward: the strongest allocation, so the best case for hiding. |
+| `rest-hurt` | As `original-stations`. A pirate below 30 health, the level at which the game suggests it, goes to Quarters, and returns to their post at 100. |
+
+Each plays the full voyages of the main table, then single fights with a fresh ship against the raider and the
+boss, because a policy that loses its opening never meets the boss in a voyage.
+
+## Quarters heals the crew (#50)
+
+Recorded on `feat/issue-50-quarters-sickbay`, seeds 1–100, run twice with identical output, against main at 1d234a4.
+
+**Existing policies: no change at all.** Every voyage row (7 policies, 21 stage rows) and all 12 targeting rows are
+identical to the baseline, digit for digit. None of them rests a hurt pirate in Quarters, and enemy crews do not
+heal in theirs, so ordinary fights are exactly as long as before.
+
+```
+SICK BAY COMPARISON (its own policies, not part of the tables above)
+full voyages                                                   voyages  win lose  t/o
+Original stations                                                  100  100    0    0
+Everyone in Quarters                                               100    0  100    0
+Everyone in Quarters + power 3 Cannons / 3 Ward                    100    0  100    0
+Original stations + rest the badly hurt                            100  100    0    0
+
+single fights with a fresh ship                                 fights  win lose  t/o   secs  hull-  capt  incap  lowest  healed
+Original stations · raider                                         100  100    0    0  221.5    0.0     0      0    12.5     0.0
+Original stations · boss                                           100  100    0    0  302.9   61.8     0      0    12.5     0.0
+Everyone in Quarters · raider                                      100    0  100    0  495.7  180.0   100      0    99.9     3.2
+Everyone in Quarters · boss                                        100    0  100    0  344.5  180.0   100      0    99.9     2.2
+Everyone in Quarters + power 3 Cannons / 3 Ward · raider           100    0  100    0  669.6  180.0   100      0    99.8     4.0
+Everyone in Quarters + power 3 Cannons / 3 Ward · boss             100    0  100    0  364.3  180.0   100      0    99.9     2.4
+Original stations + rest the badly hurt · raider                   100  100    0    0  266.6    0.0   100      0    24.0    75.6
+Original stations + rest the badly hurt · boss                     100  100    0    0  337.9   73.1   100      0    24.0    75.6
+lowest: mean of the lowest health any pirate reached in the fight. healed: mean health Quarters gave back per fight.
+```
+
+- **Hiding loses.** Everyone in Quarters loses all 100 voyages in the opening fight, and all 200 single fights. The
+  first raider walks into the empty Cannons and captures them. The best power only delays it, by 174 s against the
+  raider and 20 s against the boss.
+- **Resting the badly hurt wins, but is not free.** Rook leaves the Cannons at 24 health instead of finishing the
+  raider at 12.5. The guns are captured once per fight while they heal (about 76 health): 45 s longer against the
+  raider, and 35 s longer with 11 more hull lost against the boss. A healthy crew is better off standing its ground.
+- **It pays when a pirate starts hurt**, for instance after a special answer in an encounter. With Rook at 70
+  health, the same 100 seeds give 0 wins for the original stations against either enemy, because Rook falls and the
+  guns are lost for good. Resting the badly hurt wins all 100 against both. This was a one-off measurement, not part
+  of the printed output; `src/sick-bay.test.ts` keeps a two-seed version.
+- **Enemy crews do not heal, on purpose.** Their raiders already limp home below 25 health. Healing there would send
+  them back fresh and lengthen fights, with no decision in it for the captain. The game says so when you inspect the
+  enemy Quarters and in the guide.
+- **Fixed-seed fingerprints** (`src/readouts.test.ts`): one of eight changed, seed 6. It is the only script that
+  leaves a hurt pirate in Quarters: Rook heals, then beats Keel instead of falling aboard the enemy.
+- The rate is `SICK_BAY` in `src/combat.ts`. The benchmark now takes about six minutes, twice as long as before;
+  `--no-sickbay` skips the new part.

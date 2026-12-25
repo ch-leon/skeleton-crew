@@ -3,8 +3,9 @@
  * full explanation with a fix for the command line. Every number comes from `systemOutput`, which the
  * simulation applies, so nothing here restates a combat rule.
  */
-import { ROOM_NAMES, SPECIALIST, SYSTEM_ROOM, systemOutput, type Combat, type Pirate, type System, type SystemModifier, type SystemOutput, type SystemProblem } from './combat';
-import { engaged, stationary } from './boarding';
+import { healingRate, moraleRate, ROOM_NAMES, SICK_BAY, sickBayStop, SPECIALIST, SYSTEM_ROOM, systemOutput, type SickBayStop, type Combat, type Pirate, type System, type SystemModifier, type SystemOutput, type SystemProblem } from './combat';
+import { engaged, stationary, type ShipId } from './boarding';
+import { UPKEEP } from './enemy-crew';
 import { roomDistance } from './movement';
 
 export interface Readout {
@@ -136,4 +137,32 @@ export function systemInfo(c: Combat, system: System): string {
 export function systemLabel(c: Combat, system: System): string {
   const readout = systemReadout(c, system), worst = readout.output.problems[0];
   return `${headline(c, system, readout)}${worst ? `, ${problemText(c, system, worst.kind)}` : ''}. ${system === 'cannons' ? 'Aim cannons: select, then tap an enemy room' : 'Explain'}`;
+}
+
+// ---- Quarters, the sick bay (#50) ---------------------------------------------------
+const STOPPED: Record<SickBayStop, string> = { captured: 'captured', fire: 'on fire', flooded: 'flooded' };
+const perSecond = (rate: number) => `+${trim(rate, 1)}/s`;
+/** What Quarters does, for the captain inspecting it on either ship. */
+export function sickBayInfo(c: Combat, ship: ShipId): string {
+  if (ship === 'enemy') return 'Enemy crew do not heal here.';
+  const stop = sickBayStop(c);
+  return stop ? `Nobody heals here while it is ${STOPPED[stop]}.` : `Hurt crew standing here heal ${perSecond(SICK_BAY.rate)}. Fighting, fire, deep water or capture stops it.`;
+}
+/** "healing +3/s, full in 19s", or why a hurt pirate standing in Quarters is not healing; null for anyone else. */
+export function healingText(c: Combat, p: Pirate): string | null {
+  if (p.faction !== 'player' || p.shipId !== 'player' || p.room !== SICK_BAY.room || p.health <= 0 || p.health >= 100 || !stationary(p)) return null;
+  const rate = healingRate(c, p), stop = sickBayStop(c);
+  // Whole seconds, so the live region is not re-announced on every tick.
+  return rate > 0 ? `healing ${perSecond(rate)}, full in ${Math.ceil((100 - p.health) / rate)}s` : stop ? `not healing: the room is ${STOPPED[stop]}` : 'not healing while fighting';
+}
+/**
+ * A suggestion for a badly hurt pirate aboard the Wayward who is standing somewhere else, never an order. `able` is
+ * false when Quarters could not heal them now. "Badly hurt" is the level the enemy crew's own symbol uses.
+ */
+export function sickBayAdvice(c: Combat, p: Pirate): { text: string; able: boolean } | null {
+  if (c.result || p.health <= 0 || p.health >= UPKEEP.hurt || p.shipId !== 'player' || p.transit || !stationary(p) || p.room === SICK_BAY.room) return null;
+  const stop = sickBayStop(c), room = ROOM_NAMES[p.room], hurt = `${p.name} is badly hurt (${Math.ceil(p.health)} health)`;
+  if (stop) return { able: false, text: `${hurt} in ${room}, but Quarters cannot heal them while it is ${STOPPED[stop]}.` };
+  const alone = engaged(c, p) && !c.player.crew.some(q => q !== p && q.health > 0 && q.shipId === 'player' && q.room === p.room && stationary(q));
+  return { able: true, text: `${hurt} → tap Quarters to heal them, ${perSecond(SICK_BAY.rate * moraleRate(p))}.${alone ? ` That leaves ${room} undefended.` : ''}` };
 }

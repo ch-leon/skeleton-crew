@@ -1,9 +1,9 @@
-import { drawEmblem, SHIPS, type MarkShape, type ShipIdentity, type ShipIdentityId } from './identity';
+import { drawEmblem, drawHealSymbol, HEAL_INK, SHIPS, type MarkShape, type ShipIdentity, type ShipIdentityId } from './identity';
 import { popupMotion, progress, shakeOffset, type Burst, type Popup, type VfxState } from './vfx';
 
 import { BOARDING, allCrew, occupants, type ShipId } from './boarding';
 import { drawFlameArt, drawSeaArt, drawShipArt } from './battle-art';
-import { aimThreshold, clamp, incomingBroadside, ROOM_NAMES, type Combat, type Effect, type Pirate, type Room } from './combat';
+import { aimThreshold, clamp, healingRate, incomingBroadside, ROOM_NAMES, SICK_BAY, type Combat, type Effect, type Pirate, type Room } from './combat';
 import { arrivalSeconds, walking } from './movement';
 import { crewColor, drawCrew } from './render-crew';
 import { playerThreats, threatBadge, type Threat } from './threats';
@@ -426,6 +426,27 @@ function drawIncoming(ctx: Context, threat: Threat, b: Box, clock: number) {
   ctx.restore();
 }
 
+/** "✚ HEALING" under Quarters while anyone heals there (#50). An aimed broadside needs that tab, so then a cross follows the room's name, unless an arrival time is there. */
+function drawHealing(ctx: Context, c: Combat, b: Box, aimed: boolean, selected: Pirate | undefined, compact: boolean) {
+  const count = c.player.crew.filter(p => healingRate(c, p) > 0).length;
+  if (!count) return;
+  if (aimed) {
+    if (selected && walking(selected) && selected.shipId === 'player' && selected.destination === b.index) return;
+    ctx.save(); ctx.font = `bold ${compact ? 10 : 11}px ui-monospace, monospace`;
+    const x = b.x + 5 + ctx.measureText(ROOM_NAMES[b.index]).width + 8; ctx.restore();
+    drawHealSymbol(ctx, x, b.y + 8, 11); return;
+  }
+  const label = `HEALING${count > 1 ? ` ×${count}` : ''}`;
+  ctx.save(); ctx.font = 'bold 10px ui-monospace, monospace';
+  const tab = roomTab(b, Math.min(b.w + 4, ctx.measureText(label).width + 24)), middle = tab.y + tab.h / 2;
+  ctx.fillStyle = '#091b20'; ctx.fillRect(tab.x, tab.y, tab.w, tab.h);
+  ctx.strokeStyle = HEAL_INK; ctx.lineWidth = 1; ctx.strokeRect(tab.x + .5, tab.y + .5, tab.w - 1, tab.h - 1);
+  drawHealSymbol(ctx, tab.x + 10, middle, 11);
+  ctx.fillStyle = HEAL_INK; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, tab.x + 19, middle + .5, tab.w - 22);
+  ctx.restore();
+}
+
 /** Enemy gun charge, always visible above the enemy Cannons. The notch is where the enemy picks a room. */
 function drawEnemyCharge(ctx: Context, c: Combat, b: Box) {
   if (c.result) return;
@@ -508,6 +529,7 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
   drawEnemyCharge(ctx, c, boxes[6]);
   drawThreats(ctx, c, boxes);
   const aimed = playerThreats(c).find(t => t.kind === 'aimed');
+  drawHealing(ctx, c, boxes[SICK_BAY.room], aimed?.room === SICK_BAY.room, selectedPirate, w < 750);
   if (aimed) drawIncoming(ctx, aimed, boxes[aimed.room], clock);
   return boxes;
 }

@@ -281,3 +281,11 @@ Out of scope: save/resume, multiple sectors, procedural room layouts, ship upgra
 **Why it changed.** Where you aimed barely mattered. The defender at the Cannons kept that room at 95% while other rooms burned for minutes with nobody going to help, and nothing the cannons did could draw a defender away from a room you wanted to raid.
 
 **Now.** The same clock gives each of them one job: boarders, fires, breaches, broken systems, then their own post. The Round 2 limits stand: one hook, one boarder abroad, and a final defender who never leaves the ship. The rules are under *Enemy crew* in [SPEC.md](SPEC.md) and the measured change is in [BENCHMARK.md](BENCHMARK.md).
+
+### Quarters now has a purpose (#50)
+
+**Round 2 decision.** Cargo hold and Quarters had no system, so capturing either had no effect.
+
+**Why it changed.** Recovery in a fight was 0.15 health a second: a pirate at 25 health needed about 500 s of safety, longer than any normal battle. A wounded pirate had no useful order, and recruits who start in Quarters had no reason to be there.
+
+**Now.** Quarters heals your own hurt, resting crew at 3 health a second, and capturing it stops that. Cargo hold is unchanged. Enemy crews do not heal: raiders who limped home would come back fresh, which lengthens fights without giving the captain a decision. The rules are under *Quarters* in [SPEC.md](SPEC.md) and the measured effect is in [BENCHMARK.md](BENCHMARK.md).

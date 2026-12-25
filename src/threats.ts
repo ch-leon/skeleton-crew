@@ -15,9 +15,9 @@ export interface Threat {
   passing?: boolean;
 }
 const SEVERITY: Record<ThreatKind, number> = { captured: 0, capturing: 1, boarder: 2, crossing: 3, hook: 4, aimed: 5 };
-/** What stops working when a room is captured, and in plain words. */
-export const ROOM_SYSTEM_EFFECT = ['cannons stop charging', 'ward stops recharging', 'sails stop dodging', 'pumps stop draining', 'no system here, but boarders keep fighting', 'no system here, but boarders keep fighting'] as const;
-export const ROOM_SYSTEM = ['Cannons', 'Ward', 'Sails', 'Bilge pumps', null, null] as const;
+/** What stops working when a room is captured, and in plain words. Quarters is the sick bay (#50); Cargo hold has nothing to lose. */
+export const ROOM_SYSTEM_EFFECT = ['cannons stop charging', 'ward stops recharging', 'sails stop dodging', 'pumps stop draining', 'no system here, but boarders keep fighting', 'your crew cannot heal there'] as const;
+export const ROOM_SYSTEM = ['Cannons', 'Ward', 'Sails', 'Bilge pumps', null, 'Healing'] as const;
 
 /** Threats against the player's ship, most severe first, then by room. */
 export function playerThreats(c: Combat): Threat[] {
