@@ -3,17 +3,17 @@
  * forwards taps here; orders themselves still go through `routeRoomOrder` and
  * the boarding API, so the benchmark, tests and UI share the same rules.
  *
- * Prompt priority: an answer just asked for while paused (a system explanation, #44,
- * or who All hands left behind, #45), then boarding danger, then order feedback, then a broadside about to land (#43),
+ * Prompt priority: an answer just asked for while paused (a system explanation, #44, or who All hands left
+ * behind, #45), then Quarters for a badly hurt pirate just selected (#50), then boarding danger, then order feedback, then a broadside about to land (#43),
  * then the selected pirate's real location and active order, then general
  * guidance. Feedback stays until the next deliberate action or a new urgent alert.
  */
-import { homeStation, incomingBroadside, postOf, ROOM_NAMES, type Combat, type Pirate, type System } from './combat';
+import { healingRate, homeStation, incomingBroadside, postOf, ROOM_NAMES, SICK_BAY, sickBayStop, type Combat, type Pirate, type System } from './combat';
 import { cancelBoard, engaged, stationary, type CommandMode, type ShipId } from './boarding';
 import { routeRoomOrder, type FeatureAdapters } from './contracts';
 import { jobText, openPosts } from './enemy-crew';
 import { arrivalSeconds, tripOf } from './movement';
-import { systemInfo } from './readouts';
+import { healingText, sickBayAdvice, sickBayInfo, systemInfo } from './readouts';
 import { isNewAlert, playerThreats, threatKey, threatText } from './threats';
 
 export type Tone = 'danger' | 'error' | 'info' | 'ok' | 'guide';
@@ -67,7 +67,7 @@ export function roomInfo(c: Combat, ship: ShipId, index: number): string {
   const r = c[ship].rooms[index], capture = c.boarding.capture[ship][index];
   const hazards = [r.fire > .01 ? 'fire' : '', r.breach > .01 ? 'breach' : '', r.water > .05 ? `${Math.round(r.water * 100)}% flooded` : '', capture.captured ? 'captured' : '', aimedAt(c, ship, index) ? 'broadside aimed here' : ''].filter(Boolean);
   const crew = c[ship].crew.concat(ship === 'player' ? c.enemy.crew : c.player.crew).filter(p => p.shipId === ship && p.room === index && p.health > 0 && !crossing(p));
-  return `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}: ${Math.round(r.health)}% condition${hazards.length ? ` · ${hazards.join(', ')}` : ''}${crew.length ? ` · ${crew.map(p => p.name).join(', ')}` : ''}${ship === 'enemy' ? openPosts(c).filter(o => o.post === index).map(o => ` · ${o.pirate.name} has left: ${jobText(o.job)}`).join('') : ''}.`;
+  return `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}: ${Math.round(r.health)}% condition${hazards.length ? ` · ${hazards.join(', ')}` : ''}${crew.length ? ` · ${crew.map(p => p.name).join(', ')}` : ''}${ship === 'enemy' ? openPosts(c).filter(o => o.post === index).map(o => ` · ${o.pirate.name} has left: ${jobText(o.job)}`).join('') : ''}.${index === SICK_BAY.room ? ` ${sickBayInfo(c, ship)}` : ''}`;
 }
 /** "Cannons unguarded: Keel is putting out a fire in Ward-witch." (#47); empty while every enemy post is held. */
 function openPostText(c: Combat): string {
@@ -131,7 +131,8 @@ export function tapRoom(c: Combat, ui: CommandUI, ship: ShipId, index: number, f
       // Crowded rooms: tapping the selected pirate's own room cycles to the next pirate there.
       const here = c.player.crew.filter(q => selectable(q) && q.room === index && !q.transit && q.travel === 0);
       if (here.length > 1) { const next = here[(here.indexOf(p) + 1) % here.length]; ui.selectedId = next.id; ui.mode = 'move'; return outcome(c, ui, true, 'selected'); }
-      return outcome(c, ui, false, 'info', `${p.name} is already in ${room(index)}.`, 'info');
+      const healing = healingText(c, p);
+      return outcome(c, ui, false, 'info', `${p.name} is already in ${room(index)}${healing ? `, ${healing}` : ''}.`, 'info');
     }
   } else if (ship === 'player') {
     return outcome(c, ui, false, 'info', `${p.name} is aboard the enemy. Use Retreat in Crew orders to come home.`, 'info');
@@ -277,6 +278,9 @@ export function pirateStatus(c: Combat, p: Pirate, mode: CommandMode): string {
   if (!home(p)) return p.travel > 0 ? `${p.name} aboard the enemy, moving to enemy ${room(p.destination)}${walkText(c, p)}.` : `${p.name} aboard the enemy in ${room(p.room)} → tap an enemy room to move, or Retreat in Crew orders.`;
   if (mode === 'board') return `Board with ${p.name}: tap an enemy room. ${openPostText(c) || `Cannon target stays enemy ${room(c.target)}.`}`;
   if (p.travel > 0) return `${p.name} moving to ${room(p.destination)}${walkText(c, p)}.`;
+  const healing = healingText(c, p), advice = sickBayAdvice(c, p);
+  if (healing) return `${p.name} in ${room(p.room)}, ${healing} → tap a room to move them.`;
+  if (advice) return advice.text;
   return `${p.name} in ${room(p.room)} → tap one of your rooms to move them, or open Crew orders.`;
 }
 
@@ -296,14 +300,18 @@ export function commandPrompt(c: Combat, ui: CommandUI): Prompt {
   // delays nothing; the boarded room keeps its badge on the ship meanwhile.
   const explained = !!ui.feedback?.leads && c.paused;
   if (explained) lines.push({ text: ui.feedback!.text, tone: ui.feedback!.tone });
+  const p = findOwned(c, ui.selectedId);
+  // The same for a badly hurt pirate selected while paused: a boarder is the usual reason they are hurt, so
+  // behind the alert a phone would never show it. It gives way to any feedback and to Resume.
+  const advised = !!p && c.paused && !ui.feedback && ui.mode === 'move' && !!sickBayAdvice(c, p)?.able;
+  if (advised) lines.push({ text: pirateStatus(c, p, ui.mode), tone: 'info' });
   if (boarding) lines.push({ text: threatText(boarding), tone: 'danger' });
   // A broadside comes every reload and phones show one line, so the answer to a deliberate tap goes
   // first. (A new warning clears older feedback, so it is always seen once.)
   if (ui.feedback && !explained) lines.push({ text: ui.feedback.text, tone: ui.feedback.tone });
   const live = !!aimed && !aimed.held && !boarding;
   if (live) lines.push({ text: threatText(aimed), tone: 'danger' });
-  const p = findOwned(c, ui.selectedId);
-  if (p && !c.result) lines.push({ text: pirateStatus(c, p, ui.mode), tone: 'guide' });
+  if (p && !c.result && !advised) lines.push({ text: pirateStatus(c, p, ui.mode), tone: 'guide' });
   if (aimed && !live) lines.push({ text: threatText(aimed), tone: aimed.held ? 'info' : 'danger' });
   lines.push({ text: guidance(c, ui), tone: 'guide' });
   return { primary: lines[0], secondary: lines[1]?.text ?? '' };
@@ -312,7 +320,13 @@ export function commandPrompt(c: Combat, ui: CommandUI): Prompt {
 /** Accessible label that matches what a tap on this room will actually do. */
 export function roomLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number, visibleId?: string | null): string {
   return actionLabel(c, ui, ship, index, visibleId) + (aimedAt(c, ship, index) ? ' · broadside aimed here' : '')
-    + (ship === 'enemy' && openPosts(c).some(o => o.post === index) ? ' · unguarded' : '');
+    + (ship === 'enemy' && openPosts(c).some(o => o.post === index) ? ' · unguarded' : '') + (ship === 'player' && index === SICK_BAY.room ? sickBayLabel(c, ui) : '');
+}
+/** Who is healing in Quarters, or that the selected pirate could. */
+function sickBayLabel(c: Combat, ui: CommandUI): string {
+  const healing = c.player.crew.filter(p => healingRate(c, p) > 0), p = findOwned(c, ui.selectedId);
+  if (healing.length) return ` · ${listNames(healing.map(q => q.name))} healing`;
+  return p && c.paused && !c.result && home(p) && !crossing(p) && p.health < 100 && p.room !== SICK_BAY.room && !sickBayStop(c) ? ' · hurt crew heal here' : '';
 }
 function actionLabel(c: Combat, ui: CommandUI, ship: ShipId, index: number, visibleId?: string | null): string {
   const name = `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}`;

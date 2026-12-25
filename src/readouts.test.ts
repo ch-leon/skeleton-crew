@@ -189,14 +189,16 @@ describe('combat results change only on purpose (#44)', () => {
   // when redirected, and stop where they are when they fall. Again for #47:
   // enemy pirates leave their posts for fires, breaches and broken systems, then go back, and carry a `job`. This
   // script wrecks enemy rooms on purpose, so they mend a lot: seed 3 now wins at 216.1 s instead of 203.5 s; the
-  // others still run the full 300 s. Policy-level effect: docs/BENCHMARK.md.
+  // others still run the full 300 s. Policy-level effect: docs/BENCHMARK.md. Again for #50, seed 6 only: it is the one
+  // script that leaves a hurt pirate standing in Quarters. Rook heals there, so instead of falling aboard the enemy
+  // they beat Keel and take the guns, and the Wayward ends on 43.8 hull, not 1.9. The other seven are unchanged.
   it.each([
     [1, false, 'null 300.0 2516e53a'],
     [2, false, 'null 300.0 740e2383'],
     [3, false, 'win 216.1 68e12a73'],
     [4, false, 'null 300.0 fd4b07d'],
     [5, true, 'null 300.0 4ca44b28'],
-    [6, true, 'null 300.0 855c7f1b'],
+    [6, true, 'null 300.0 1a9b8821'],
     [7, true, 'null 300.0 88974cf'],
     [8, true, 'null 300.0 9c91e821'],
   ] as [number, boolean, string][])('seed %i, boss %s', (seed, boss, expected) => { expect(fingerprint(seed, boss)).toBe(expected); });

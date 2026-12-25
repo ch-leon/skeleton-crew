@@ -2,7 +2,7 @@ import { BOARDING, allCrew, createBoarding, fall, occupants, engaged, stationary
 export { queueBoard, queueRetreat, moveCrewById, stepBoarding, finalizeBoarding, occupants } from './boarding';
 import { beginCues, emitCue, sweepCues } from './cues';
 import type { Job } from './enemy-crew';
-import { stand, walkTo } from './movement';
+import { AVOID, stand, walkTo } from './movement';
 export type System = 'cannons' | 'ward' | 'sails' | 'pumps';
 export type Trait = 'Gunner' | 'Mender' | 'Witch-touched' | 'None';
 export const SYSTEMS: System[] = ['cannons', 'ward', 'sails', 'pumps'];
@@ -71,6 +71,29 @@ export function allocate(ship: Ship, system: System, delta: number): boolean {
   ship.power[system] = next; return true;
 }
 export function moraleRate(p: Pirate) { return p.morale < 35 ? 0.6 : 1; }
+/** Health per second a pirate recovers anywhere safe and unengaged. */
+export const REST_RATE = .15;
+/**
+ * Quarters is the Wayward's sick bay (#50). `rate` is health per second for each hurt pirate resting there,
+ * kept below the 5 per second of one attacker (`BOARDING.melee`). Enemy crews have none: see `healingRate`.
+ */
+export const SICK_BAY = { room: 5, rate: 3 } as const;
+export type SickBayStop = 'captured' | 'fire' | 'flooded';
+/** Why the sick bay heals nobody at the moment, or null while it works. Any fire counts, and water deep enough to harm a room. */
+export function sickBayStop(c: Combat): SickBayStop | null {
+  const r = c.player.rooms[SICK_BAY.room];
+  return c.boarding.capture.player[SICK_BAY.room].captured ? 'captured' : r.fire > 0 ? 'fire' : r.water > AVOID.water ? 'flooded' : null;
+}
+/**
+ * Health per second this pirate gets from the sick bay now; 0 when it does nothing for them. The one source for
+ * the simulation and everything on screen. Only the captain's own crew, aboard, conscious, hurt, standing still
+ * and not in a fight. Low spirits slow it like everything else they do; a crowd does not.
+ */
+export function healingRate(c: Combat, p: Pirate, fighting?: Set<Pirate>): number {
+  const resting = p.faction === 'player' && p.shipId === 'player' && p.room === SICK_BAY.room && p.health > 0 && p.health < 100
+    && stationary(p) && !(fighting ? fighting.has(p) : engaged(c, p));
+  return resting && !sickBayStop(c) ? SICK_BAY.rate * moraleRate(p) : 0;
+}
 export function moveCrew(ship: Ship, index: number, room: number) {
   const p = ship.crew[index];
   if (!p || p.health <= 0 || p.shipId !== p.faction || p.transit || !Number.isInteger(room) || room < 0 || room >= 6) return;
@@ -200,7 +223,7 @@ function crewWork(c: Combat, dt: number, fightingCrew: Set<Pirate>) {
       else if (r.breach > 0) r.breach = Math.max(0, r.breach - .12 * repair);
       else r.health = Math.min(100, r.health + 3 * repair);
     }
-    const healthRate = r.fire > .05 ? -r.fire * 2.5 : r.water > .7 ? -.3 : fighting ? 0 : .15;
+    const healthRate = r.fire > .05 ? -r.fire * 2.5 : r.water > .7 ? -.3 : fighting ? 0 : healingRate(c, p, fightingCrew) || REST_RATE;
     p.health = clamp(p.health + healthRate * dt, 0, 100);
     p.morale = clamp(p.morale - (r.fire > .1 || r.water > .6 ? .25 : 0) * dt, 0, 100);
     if (p.health <= 0) fall(c, p);

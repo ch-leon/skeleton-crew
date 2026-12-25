@@ -2,6 +2,7 @@ import { postOf, ROOM_NAMES, type Combat } from './combat';
 import { postOffer } from './commands';
 import { allCrew, type CommandMode, type ShipId } from './boarding';
 import { jobOf, jobText } from './enemy-crew';
+import { healingText } from './readouts';
 import './boarding.css';
 export interface BoardingViewState { combat: Combat; selectedId: string | null; mode: CommandMode; prompt?: { primary: { text: string }; secondary: string } }
 export interface BoardingCommands { selectCrew: (id: string) => void; setMode: (mode: CommandMode) => void; retreat: (id: string) => void; cancel: (id: string) => void; makePost: (id: string) => void }
@@ -28,7 +29,7 @@ export function mountBoarding(root: HTMLElement, read: () => BoardingViewState, 
   });
   panel.append(roster, status, actions, enemies);
   let disposed = false;
-  function renderRoster(container: HTMLElement, crew: Combat['player']['crew'], selectedId: string | null, finished: boolean, enemy: boolean) {
+  function renderRoster(c: Combat, container: HTMLElement, crew: Combat['player']['crew'], selectedId: string | null, finished: boolean, enemy: boolean) {
     for (const card of Array.from(container.querySelectorAll<HTMLButtonElement>('button'))) {
       if (!crew.some(p => p.id === card.dataset.crew)) card.remove();
     }
@@ -37,7 +38,8 @@ export function mountBoarding(root: HTMLElement, read: () => BoardingViewState, 
       if (!card) { card = document.createElement('button'); card.type = 'button'; card.dataset.crew = p.id; }
       card.setAttribute('aria-pressed', String(p.id === selectedId));
       // Expanded crew view: name, trait, vitals and the real location/order.
-      const text = `${enemy ? '◆ Enemy ' : '● '}${p.name}${enemy ? '' : ` · ${p.trait}`} · ${Math.ceil(p.health)} HP${enemy ? '' : ` · ${Math.round(p.morale)} morale`} · ${p.health <= 0 ? 'Incapacitated' : locationLabel(p)}${enemy ? '' : ` · Post: ${ROOM_NAMES[postOf(p)]}`}`;
+      const healing = healingText(c, p);
+      const text = `${enemy ? '◆ Enemy ' : '● '}${p.name}${enemy ? '' : ` · ${p.trait}`} · ${Math.ceil(p.health)} HP${enemy ? '' : ` · ${Math.round(p.morale)} morale`} · ${p.health <= 0 ? 'Incapacitated' : locationLabel(p)}${healing ? ` · ${healing}` : ''}${enemy ? '' : ` · Post: ${ROOM_NAMES[postOf(p)]}`}`;
       if (card.textContent !== text) card.textContent = text;
       card.disabled = finished || enemy;
       if (enemy) card.setAttribute('aria-disabled', 'true');
@@ -47,8 +49,8 @@ export function mountBoarding(root: HTMLElement, read: () => BoardingViewState, 
   function render() {
     if (disposed) return;
     const { combat: c, selectedId, mode, prompt } = read();
-    renderRoster(roster, c.player.crew, selectedId, !!c.result, false);
-    renderRoster(enemies, c.enemy.crew, selectedId, !!c.result, true);
+    renderRoster(c, roster, c.player.crew, selectedId, !!c.result, false);
+    renderRoster(c, enemies, c.enemy.crew, selectedId, !!c.result, true);
     const p = c.player.crew.find(p => p.id === selectedId);
     const cooldown = c.boarding.hooks.player.cooldown;
     const hook = cooldown > 0 ? `Hook cooling down (${Math.ceil(cooldown)}s)` : 'Hook ready';

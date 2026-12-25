@@ -137,11 +137,16 @@ export function jobSvg(kind: JobKind, size = 16): string {
   const { fill, stroke } = JOB_SYMBOL[kind];
   return `<svg class="job-symbol" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${fill ? `<path d="${fill}" fill="currentColor"/>` : ''}${stroke ? `<path d="${stroke}" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>` : ''}</svg>`;
 }
-export function drawJobSymbol(ctx: CanvasRenderingContext2D, kind: JobKind, cx: number, cy: number, size: number) {
-  const { fill, stroke } = JOB_SYMBOL[kind], inner = size - 3;
+export function drawJobSymbol(ctx: CanvasRenderingContext2D, kind: JobKind, cx: number, cy: number, size: number) { drawSymbol(ctx, JOB_SYMBOL[kind], cx, cy, size, JOB_INK); }
+/** A pirate healing in Quarters (#50): a solid cross, a shape no job symbol or crew mark uses. */
+export const HEAL_SYMBOL = { name: 'cross', fill: 'M8.5 2 H15.5 V8.5 H22 V15.5 H15.5 V22 H8.5 V15.5 H2 V8.5 H8.5 Z' } as const;
+export const HEAL_INK = '#b6f7c4';
+export function drawHealSymbol(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number) { drawSymbol(ctx, HEAL_SYMBOL, cx, cy, size, HEAL_INK); }
+function drawSymbol(ctx: CanvasRenderingContext2D, { fill, stroke }: { fill?: string; stroke?: string }, cx: number, cy: number, size: number, ink: string) {
+  const inner = size - 3;
   ctx.save(); ctx.fillStyle = JOB_PLATE; ctx.fillRect(cx - size / 2, cy - size / 2, size, size);
   ctx.translate(cx - inner / 2, cy - inner / 2); ctx.scale(inner / 24, inner / 24);
-  ctx.fillStyle = ctx.strokeStyle = JOB_INK; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  ctx.fillStyle = ctx.strokeStyle = ink; ctx.lineWidth = 3; ctx.lineCap = 'round';
   if (typeof Path2D !== 'undefined') { if (fill) ctx.fill(new Path2D(fill)); if (stroke) ctx.stroke(new Path2D(stroke)); }
   ctx.restore();
 }

@@ -17,15 +17,17 @@
  *
  * The targeting comparison (`runTargeting`, #47) is separate: single fights that
  * differ only in the enemy room aimed at. It never changes the voyage rows.
+ * The sick bay comparison (`runSickBay`, #50) is separate in the same way.
  *
  * Run `npm run benchmark` (see docs/BENCHMARK.md for options and baselines).
  */
-import { allocate, createCombat, incomingBroadside, makeShip, ROOM_NAMES, seeded, step, type Combat, type Pirate } from './combat';
+import { allocate, createCombat, healingRate, incomingBroadside, makeShip, ROOM_NAMES, seeded, SICK_BAY, step, type Combat, type Pirate } from './combat';
 import { nodeAt, passages } from './chart';
 import { commitJump, completeVisit, createRun, encounters } from './run';
 import { routeRoomOrder, type FeatureAdapters } from './contracts';
 import type { RunState } from './contracts';
 import { finalizeBoarding, moveCrewById, occupants, queueBoard, queueRetreat, stationary, stepBoarding } from './boarding';
+import { UPKEEP } from './enemy-crew';
 import { deriveModifiers } from './equipment';
 import { roomDistance as distance } from './movement';
 import { createPortStock, purchase, type ItemId } from './port';
@@ -34,8 +36,10 @@ export const BENCHMARK = { dt: 0.1, maxSeconds: 1200, seeds: [1, 100] as [number
 export type Stage = 'opening' | 'second' | 'boss';
 export const STAGES: Stage[] = ['opening', 'second', 'boss'];
 export type PolicyId = 'no-orders' | 'rook-only' | 'original-stations' | 'rook-nell' | 'rook-nell-power' | 'threat-response' | 'brace-broadside';
+/** Policies of the SICK BAY COMPARISON only (#50); they are never part of `POLICIES`. */
+export type SickBayPolicyId = 'all-quarters' | 'all-quarters-power' | 'rest-hurt';
 export interface Policy {
-  id: PolicyId; label: string;
+  id: PolicyId | SickBayPolicyId; label: string;
   /** Orders given on the opening pause, before Resume. */
   setup(c: Combat, order: OrderFn): void;
   /** Optional reaction run before every step, using only what the player can see. */
@@ -64,6 +68,11 @@ export function visibleThreatRooms(c: Combat): number[] {
   return [...[...boarding].sort((a, b) => a - b), ...[...damage].sort((a, b) => a - b)];
 }
 const posts = new WeakMap<Combat, Map<string, number>>();
+/** Free power first, then assign it: the same legal moves a player makes with − and +. */
+function powerGunsAndWard(c: Combat) {
+  for (const s of ['sails', 'pumps'] as const) while (allocate(c.player, s, -1));
+  for (const s of ['cannons', 'ward'] as const) while (allocate(c.player, s, 1));
+}
 const atHome = (p: Pirate) => p.health > 0 && p.shipId === 'player' && !p.transit;
 
 export const POLICIES: Policy[] = [
@@ -75,9 +84,7 @@ export const POLICIES: Policy[] = [
     id: 'rook-nell-power', label: 'Rook + Nell at Cannons + power 3 Cannons / 3 Ward',
     setup(c, order) {
       move(order, c.player.crew, 'rook', CANNONS); move(order, c.player.crew, 'nell', CANNONS);
-      // Free power first, then assign it: the same legal moves a player makes with − and +.
-      for (const s of ['sails', 'pumps'] as const) while (allocate(c.player, s, -1));
-      for (const s of ['cannons', 'ward'] as const) while (allocate(c.player, s, 1));
+      powerGunsAndWard(c);
     },
   },
   {
@@ -130,7 +137,7 @@ export interface FightMetrics {
   /** Fires and breaches that started in a player room that had none. */
   hazards: number;
 }
-export interface VoyageMetrics { seed: number; policy: PolicyId; outcome: 'win' | 'lose' | 'timeout'; endedAt: string; fights: FightMetrics[] }
+export interface VoyageMetrics { seed: number; policy: Policy['id']; outcome: 'win' | 'lose' | 'timeout'; endedAt: string; fights: FightMetrics[] }
 
 export const benchmarkFeatures: FeatureAdapters = {
   boarding: { queueBoard, queueRetreat, moveCrewById, stepBoarding, finalizeBoarding, mount: () => ({ dispose() {} }) },
@@ -207,7 +214,7 @@ export function runVoyage(seed: number, policy: Policy, options: VoyageOptions =
 }
 
 export interface StageSummary { fights: number; wins: number; losses: number; timeouts: number; meanSeconds: number; meanHullLoss: number; captures: number; meanFirstHazard: number | null; hazardFree: number; incapacitations: number; meanHazards: number }
-export interface PolicySummary { policy: PolicyId; label: string; voyages: number; wins: number; losses: number; timeouts: number; stages: Record<Stage, StageSummary> }
+export interface PolicySummary { policy: Policy['id']; label: string; voyages: number; wins: number; losses: number; timeouts: number; stages: Record<Stage, StageSummary> }
 
 export function summarize(policy: Policy, voyages: VoyageMetrics[]): PolicySummary {
   const stages = {} as Record<Stage, StageSummary>;
@@ -305,6 +312,58 @@ export function runTargeting(seeds: number[]): TargetSummary[] {
   });
 }
 
+/**
+ * SICK BAY COMPARISON (#50). No voyage policy sends anyone to Quarters, so they cannot show what healing there is
+ * worth, or whether hiding there wins. These policies do; `original-stations` is the control. Each plays the same
+ * full voyages as the main table, and the same single fights with a fresh ship, because a policy that loses its
+ * opening never reaches the boss in a voyage.
+ */
+export const SICK_BAY_POLICIES: Policy[] = [
+  POLICIES.find(p => p.id === 'original-stations')!,
+  { id: 'all-quarters', label: 'Everyone in Quarters', setup(c, order) { for (const p of c.player.crew) order(p.id, SICK_BAY.room); } },
+  {
+    // The strongest case for hiding: the allocation that beats every other policy.
+    id: 'all-quarters-power', label: 'Everyone in Quarters + power 3 Cannons / 3 Ward',
+    setup(c, order) { for (const p of c.player.crew) order(p.id, SICK_BAY.room); powerGunsAndWard(c); },
+  },
+  {
+    // Takes the game's suggestion every time: below the "badly hurt" level go to Quarters, once healed go back.
+    id: 'rest-hurt', label: 'Original stations + rest the badly hurt',
+    setup(c, order) { for (const [id, room] of Object.entries(ORIGINAL_STATIONS)) move(order, c.player.crew, id, room); posts.set(c, new Map(c.player.crew.map(p => [p.id, p.destination]))); },
+    react(c, order) {
+      for (const p of c.player.crew) {
+        if (!atHome(p)) continue;
+        if (p.health < UPKEEP.hurt && p.destination !== SICK_BAY.room) order(p.id, SICK_BAY.room);
+        else if (p.health >= 100 && p.destination === SICK_BAY.room) order(p.id, posts.get(c)!.get(p.id)!);
+      }
+    },
+  },
+];
+export interface SickBayFights { fights: number; wins: number; losses: number; timeouts: number; seconds: number; hullLoss: number; captures: number; incapacitations: number;
+  /** Mean over fights: the lowest health any pirate reached, and all the health Quarters gave back. */
+  lowest: number; healed: number }
+export interface SickBaySummary { policy: Policy['id']; label: string; voyages: number; wins: number; losses: number; timeouts: number; raider: SickBayFights; boss: SickBayFights }
+function sickBayFights(seeds: number[], policy: Policy, boss: boolean): SickBayFights {
+  const rows = seeds.map(seed => {
+    const c = createCombat(makeShip(), boss, seeded(seed)); let lowest = 100, healed = 0;
+    const fight = runFight(c, policy, seed, boss ? 'boss' : 'opening', benchmarkFeatures, () => {
+      for (const p of c.player.crew) { lowest = Math.min(lowest, p.health); healed += healingRate(c, p) * BENCHMARK.dt; }
+    });
+    return { ...fight, lowest, healed };
+  });
+  const mean = (f: (x: typeof rows[number]) => number) => round(rows.reduce((sum, x) => sum + f(x), 0) / rows.length), count = (result: FightMetrics['result']) => rows.filter(x => x.result === result).length;
+  return {
+    fights: rows.length, wins: count('win'), losses: count('lose'), timeouts: count('timeout'), seconds: mean(x => x.activeSeconds), hullLoss: mean(x => x.hullLoss),
+    captures: rows.reduce((n, x) => n + x.captures, 0), incapacitations: rows.reduce((n, x) => n + x.incapacitations, 0), lowest: mean(x => x.lowest), healed: mean(x => x.healed),
+  };
+}
+export function runSickBay(seeds: number[], policies: Policy[] = SICK_BAY_POLICIES): SickBaySummary[] {
+  return policies.map(policy => {
+    const outcomes = seeds.map(seed => runVoyage(seed, policy).outcome), count = (o: VoyageMetrics['outcome']) => outcomes.filter(x => x === o).length;
+    return { policy: policy.id, label: policy.label, voyages: seeds.length, wins: count('win'), losses: count('lose'), timeouts: count('timeout'), raider: sickBayFights(seeds, policy, false), boss: sickBayFights(seeds, policy, true) };
+  });
+}
+
 const pad = (value: string | number, width: number) => String(value).padStart(width);
 /** Stable, diff-friendly text table. */
 export function formatSummaries(summaries: PolicySummary[], title = 'FULL VOYAGES'): string {
@@ -323,5 +382,15 @@ export function formatTargeting(rows: TargetSummary[]): string {
   for (const r of rows) lines.push(`${`${r.boss ? 'Boss' : 'Raider'} · ${ROOM_NAMES[r.target]}`.padEnd(34)}${pad(r.fights, 7)}${pad(r.wins, 5)}${pad(r.seconds.toFixed(1), 7)}${pad(r.hullLoss.toFixed(1), 7)}${pad(r.shotsPerMinute.toFixed(2), 9)}${pad(r.targetHealth.toFixed(1), 9)}${pad(r.gunHealth.toFixed(1), 7)}${pad(r.openShare.toFixed(1), 7)}${pad(r.target === CANNONS ? '-' : `${r.openGap >= 0 ? '+' : ''}${r.openGap.toFixed(1)} ± ${r.openError.toFixed(1)}`, 13)}${pad(r.longestOpen.toFixed(1), 9)}${pad(r.unattendedFire.toFixed(1), 8)}`);
   lines.push('target%/guns%: mean condition of the aimed room / enemy Cannons. open%: share of the fight with no enemy pirate standing in the enemy Cannons;',
     'vs Cannons: paired difference on the same seeds, ± one standard error. longest: longest open spell, seconds. fire s: room-seconds of fire nobody was fighting.');
+  return lines.join('\n');
+}
+export function formatSickBay(rows: SickBaySummary[]): string {
+  const lines = ['SICK BAY COMPARISON (its own policies, not part of the tables above)', `${'full voyages'.padEnd(62)}${pad('voyages', 8)}${pad('win', 5)}${pad('lose', 5)}${pad('t/o', 5)}`];
+  for (const r of rows) lines.push(`${r.label.padEnd(62)}${pad(r.voyages, 8)}${pad(r.wins, 5)}${pad(r.losses, 5)}${pad(r.timeouts, 5)}`);
+  lines.push('', `${'single fights with a fresh ship'.padEnd(62)}${pad('fights', 8)}${pad('win', 5)}${pad('lose', 5)}${pad('t/o', 5)}${pad('secs', 7)}${pad('hull-', 7)}${pad('capt', 6)}${pad('incap', 7)}${pad('lowest', 8)}${pad('healed', 8)}`);
+  for (const r of rows) for (const [name, x] of [['raider', r.raider], ['boss', r.boss]] as const) {
+    lines.push(`${`${r.label} · ${name}`.padEnd(62)}${pad(x.fights, 8)}${pad(x.wins, 5)}${pad(x.losses, 5)}${pad(x.timeouts, 5)}${pad(x.seconds.toFixed(1), 7)}${pad(x.hullLoss.toFixed(1), 7)}${pad(x.captures, 6)}${pad(x.incapacitations, 7)}${pad(x.lowest.toFixed(1), 8)}${pad(x.healed.toFixed(1), 8)}`);
+  }
+  lines.push('lowest: mean of the lowest health any pirate reached in the fight. healed: mean health Quarters gave back per fight.');
   return lines.join('\n');
 }
