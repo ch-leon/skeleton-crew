@@ -3,18 +3,19 @@
  * forwards taps here; orders themselves still go through `routeRoomOrder` and
  * the boarding API, so the benchmark, tests and UI share the same rules.
  *
- * Prompt priority: boarding danger, then any requested explanation or order
- * feedback, then a broadside about to land (#43), then the selected pirate's
- * real location and active order, then general guidance. Feedback stays until
- * the next deliberate action or a new urgent alert.
+ * Prompt priority: a system explanation just asked for while paused (#44), then
+ * boarding danger, then order feedback, then a broadside about to land (#43),
+ * then the selected pirate's real location and active order, then general
+ * guidance. Feedback stays until the next deliberate action or a new urgent alert.
  */
 import { incomingBroadside, ROOM_NAMES, type Combat, type Pirate, type System } from './combat';
 import { cancelBoard, type CommandMode, type ShipId } from './boarding';
 import { routeRoomOrder, type FeatureAdapters } from './contracts';
+import { systemInfo } from './readouts';
 import { isNewAlert, playerThreats, threatKey, threatText } from './threats';
 
 export type Tone = 'danger' | 'error' | 'info' | 'ok' | 'guide';
-export interface Feedback { text: string; tone: Exclude<Tone, 'danger' | 'guide'>; alertKey: string; stateKey: string }
+export interface Feedback { text: string; tone: Exclude<Tone, 'danger' | 'guide'>; alertKey: string; stateKey: string; system?: System }
 export interface CommandUI { selectedId: string | null; mode: CommandMode; feedback: Feedback | null }
 export type OutcomeKind = 'paused' | 'aimed' | 'selected' | 'deselected' | 'ordered' | 'info' | 'rejected' | 'mode';
 export interface Outcome { ok: boolean; kind: OutcomeKind; message: string }
@@ -63,13 +64,6 @@ export function roomInfo(c: Combat, ship: ShipId, index: number): string {
   const hazards = [r.fire > .01 ? 'fire' : '', r.breach > .01 ? 'breach' : '', r.water > .05 ? `${Math.round(r.water * 100)}% flooded` : '', capture.captured ? 'captured' : '', aimedAt(c, ship, index) ? 'broadside aimed here' : ''].filter(Boolean);
   const crew = c[ship].crew.concat(ship === 'player' ? c.enemy.crew : c.player.crew).filter(p => p.shipId === ship && p.room === index && p.health > 0 && !crossing(p));
   return `${ship === 'player' ? 'Your' : 'Enemy'} ${room(index)}: ${Math.round(r.health)}% condition${hazards.length ? ` · ${hazards.join(', ')}` : ''}${crew.length ? ` · ${crew.map(p => p.name).join(', ')}` : ''}.`;
-}
-
-export function systemInfo(c: Combat, system: Exclude<System, 'cannons'>): string {
-  const n = c.player.power[system];
-  if (system === 'ward') return `Ward-witch (${Math.floor(c.player.ward)}/${c.modifiers.wardCapacity}) absorbs hits. Recharges after 5s without a hit, faster with more power.`;
-  if (system === 'sails') return `Sails: each power adds 5% chance to dodge a broadside (${n * 5}% now). Damage and capture reduce it.`;
-  return `Bilge pumps: each power drains flood water from every room (${n === 0 ? 'offline' : `${n} power`}). Flooding slows crew and damages rooms.`;
 }
 
 /** Clears prompts that no longer match the simulation: incapacitation, landing, new alerts. */
@@ -153,9 +147,11 @@ export function selectCrew(c: Combat, ui: CommandUI, id: string): Outcome {
 export function selectSystem(c: Combat, ui: CommandUI, system: System): Outcome {
   if (c.result) return outcome(c, ui, false, 'rejected', 'The battle is over.', 'error');
   c.paused = true; ui.selectedId = null;
-  if (system === 'cannons') { ui.mode = ui.mode === 'aim' ? 'inspect' : 'aim'; return outcome(c, ui, true, 'mode'); }
-  ui.mode = 'inspect';
-  return outcome(c, ui, true, 'info', systemInfo(c, system), 'info');
+  if (system === 'cannons' && ui.mode === 'aim') { ui.mode = 'inspect'; return outcome(c, ui, true, 'mode'); }
+  ui.mode = system === 'cannons' ? 'aim' : 'inspect';
+  const result = outcome(c, ui, true, system === 'cannons' ? 'mode' : 'info', systemInfo(c, system), 'info');
+  ui.feedback!.system = system;
+  return result;
 }
 
 /** Board / retreat / cancel from the crew orders dialog. */
@@ -221,10 +217,14 @@ export function commandPrompt(c: Combat, ui: CommandUI): Prompt {
   const lines: { text: string; tone: Tone }[] = [];
   const threats = c.result ? [] : playerThreats(c), aimed = threats.find(t => t.kind === 'aimed');
   const boarding = threats.find(t => t.kind !== 'aimed');
+  // Phones show one line. The tap paused the battle and Resume clears the answer, so leading with it
+  // delays nothing; the boarded room keeps its badge on the ship meanwhile.
+  const explained = !!ui.feedback?.system && c.paused;
+  if (explained) lines.push({ text: ui.feedback!.text, tone: ui.feedback!.tone });
   if (boarding) lines.push({ text: threatText(boarding), tone: 'danger' });
   // A broadside comes every reload and phones show one line, so the answer to a deliberate tap goes
   // first. (A new warning clears older feedback, so it is always seen once.)
-  if (ui.feedback) lines.push({ text: ui.feedback.text, tone: ui.feedback.tone });
+  if (ui.feedback && !explained) lines.push({ text: ui.feedback.text, tone: ui.feedback.tone });
   const live = !!aimed && !aimed.held && !boarding;
   if (live) lines.push({ text: threatText(aimed), tone: 'danger' });
   const p = findOwned(c, ui.selectedId);

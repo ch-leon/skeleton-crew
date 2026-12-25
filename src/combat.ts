@@ -66,8 +66,57 @@ export function moveCrew(ship: Ship, index: number, room: number) {
   p.destination = room; p.travel = distance * 1.2;
 }
 export function efficiency(ship: Ship, index: number) { const r = ship.rooms[index]; return Math.max(.3, r.health / 100 * (1 - r.water * .65)); }
-function output(c: Combat, ship: Ship, room: number) { return c.boarding.capture[shipId(c, ship)][room].captured ? 0 : efficiency(ship, room); }
-function traitBoost(c: Combat, ship: Ship, trait: Trait, room: number, fighting: Set<Pirate>) { const id = shipId(c, ship); return occupants(c, id, room).some(p => p.faction === id && p.trait === trait && stationary(p) && p.health > 0 && !fighting.has(p)) ? (trait === 'Gunner' ? 1.25 : 1.5) : 1; }
+export const SYSTEM_ROOM: Readonly<Record<System, number>> = { cannons: 0, ward: 1, sails: 2, pumps: 3 };
+/** The trait that speeds a system up when its owner is on station; Sails and Bilge pumps have none. */
+export const SPECIALIST: Readonly<Partial<Record<System, { trait: Trait; boost: number }>>> = { cannons: { trait: 'Gunner', boost: 1.25 }, ward: { trait: 'Witch-touched', boost: 1.5 } };
+/** Seconds without a hit before the ward recharges. */
+export const WARD_DELAY = 5;
+export type SystemProblem = 'captured' | 'unpowered' | 'damaged' | 'flooded' | 'specialist-away' | 'specialist-down';
+/** `loss` is the share of output this problem alone takes away, 0-1. */
+export interface SystemModifier { kind: SystemProblem; loss: number }
+export interface SystemOutput {
+  /**
+   * What the system really does in `dt` seconds. Cannons: share of a reload. Ward: ward points. Pumps:
+   * water share drained from each room. Sails: dodge chance per shot, which does not depend on `dt`.
+   */
+  amount: number;
+  /** Ward only: seconds until recharging resumes after a hit. `amount` applies from then on. */
+  wait: number;
+  /** The specialist speeding it up now, if any. */
+  specialist: Pirate | null;
+  /** What holds it back, largest first. A specialist who is down comes last: nothing in battle fixes that. */
+  problems: SystemModifier[];
+}
+/** Losses that would read as "100% condition" or "0% flooded" are not worth naming. */
+const NOTICEABLE = .005;
+/**
+ * The one source of a system's effective output (#44). `step` and `impact` apply this number and the rail
+ * and explanations show it, so they cannot disagree. The order of the arithmetic is deliberate: regrouping
+ * it changes the last bits and, over a battle, the tick a shot fires on.
+ */
+export function systemOutput(c: Combat, ship: Ship, system: System, dt = 1, fighting?: Set<Pirate>): SystemOutput {
+  const id = shipId(c, ship), index = SYSTEM_ROOM[system], room = ship.rooms[index], power = ship.power[system], expert = SPECIALIST[system];
+  const captured = c.boarding.capture[id][index].captured, condition = captured ? 0 : efficiency(ship, index);
+  const experts = expert ? ship.crew.filter(p => p.trait === expert.trait) : [];
+  const specialist = experts.find(p => p.shipId === id && p.room === index && p.health > 0 && stationary(p) && !(fighting ? fighting.has(p) : engaged(c, p))) ?? null;
+  const boost = expert && specialist ? expert.boost : 1;
+  const amount = system === 'cannons' ? dt / (id === 'enemy' ? enemyReload(c) : c.modifiers.weapon.reload) * power / 2 * condition * boost
+    : system === 'ward' ? .18 * power * condition * boost * dt
+    : system === 'sails' ? power * .05 * condition
+    : power * .035 * condition * dt;
+  const problems: SystemModifier[] = [];
+  if (captured) problems.push({ kind: 'captured', loss: 1 });
+  if (power <= 0) problems.push({ kind: 'unpowered', loss: 1 });
+  const damage = 1 - room.health / 100, flood = room.water * .65;
+  if (damage >= NOTICEABLE) problems.push({ kind: 'damaged', loss: damage });
+  if (flood >= NOTICEABLE) problems.push({ kind: 'flooded', loss: flood });
+  if (expert && !specialist && experts.length) {
+    problems.push({ kind: experts.some(p => p.health > 0) ? 'specialist-away' : 'specialist-down', loss: 1 - 1 / expert.boost });
+  }
+  const last = (m: SystemModifier) => Number(m.kind === 'specialist-down');
+  if (problems.length > 1) problems.sort((a, b) => last(a) - last(b) || b.loss - a.loss);
+  return { amount, wait: system === 'ward' ? Math.max(0, WARD_DELAY - ship.hitAgo) : 0, specialist, problems };
+}
 /** The home pirate bracing one of the player's rooms: conscious, standing still and not in a fight. */
 export function bracingPirate(c: Combat, room: number): Pirate | null {
   return occupants(c, 'player', room).find(p => p.faction === 'player' && p.health > 0 && stationary(p) && !engaged(c, p)) ?? null;
@@ -77,14 +126,14 @@ export interface Broadside { room: number; seconds: number; held: boolean; brace
 export function incomingBroadside(c: Combat): Broadside | null {
   const room = c.incoming ?? null;
   if (c.result || room === null) return null;
-  const rate = c.enemy.power.cannons / 2 * output(c, c.enemy, 0) / enemyReload(c);
+  const rate = systemOutput(c, c.enemy, 'cannons').amount;
   return { room, seconds: rate > 0 ? (1 - c.enemy.charge) / rate : Infinity, held: rate <= 0, bracer: bracingPirate(c, room) };
 }
 export function impact(c: Combat, defender: Ship, roomIndex: number, damage: number, fromEnemy: boolean, roomMultiplier = 2) {
   let kind: Effect['kind'] = 'hit', bracer: Pirate | null = null;
   const ship = shipId(c, defender), attacker = ship === 'player' ? 'enemy' : 'player';
   emitCue(c, { kind: 'cannon', ship: attacker, room: roomIndex });
-  if (c.rng() < defender.power.sails * .05 * output(c, defender, 2)) { kind = 'dodge'; emitCue(c, { kind: 'dodge', ship, room: roomIndex }); }
+  if (c.rng() < systemOutput(c, defender, 'sails').amount) { kind = 'dodge'; emitCue(c, { kind: 'dodge', ship, room: roomIndex }); }
   else {
     defender.hitAgo = 0;
     const wardBefore = defender.ward;
@@ -110,13 +159,14 @@ export function impact(c: Combat, defender: Ship, roomIndex: number, damage: num
   c.events.push(kind === 'dodge' ? `${side} ship evaded a broadside.` : kind === 'ward' ? `${side} ward caught the cannonball.` : `${side} ${ROOM_NAMES[roomIndex].toLowerCase()} hit!${bracer ? ` ${bracer.name} braced it.` : ''}`);
   c.events = c.events.slice(-24);
 }
-function systems(c: Combat, ship: Ship, dt: number, enemy: boolean, reload: number, fighting: Set<Pirate>) {
+function systems(c: Combat, ship: Ship, dt: number, enemy: boolean, fighting: Set<Pirate>) {
   ship.hitAgo += dt;
-  if (ship.hitAgo >= 5 && ship.power.ward > 0) ship.ward = Math.min(enemy ? 12 : c.modifiers.wardCapacity, ship.ward + .18 * ship.power.ward * output(c, ship, 1) * traitBoost(c, ship, 'Witch-touched', 1, fighting) * dt);
-  ship.charge = Math.min(1, ship.charge + dt / reload * ship.power.cannons / 2 * output(c, ship, 0) * traitBoost(c, ship, 'Gunner', 0, fighting));
+  const ward = systemOutput(c, ship, 'ward', dt, fighting);
+  if (ward.wait <= 0 && ward.amount > 0) ship.ward = Math.min(enemy ? 12 : c.modifiers.wardCapacity, ship.ward + ward.amount);
+  ship.charge = Math.min(1, ship.charge + systemOutput(c, ship, 'cannons', dt, fighting).amount);
   for (let i = 0; i < 6; i++) {
     const r = ship.rooms[i];
-    r.water = clamp(r.water + (r.breach * .10 - ship.power.pumps * .035 * output(c, ship, 3)) * dt);
+    r.water = clamp(r.water + (r.breach * .10 - systemOutput(c, ship, 'pumps').amount) * dt);
     if (r.fire > 0) {
       r.fire = clamp(r.fire + .008 * dt - r.water * .03 * dt);
       r.health = Math.max(0, r.health - r.fire * .9 * dt);
@@ -163,9 +213,8 @@ export function step(c: Combat, dt: number) {
   melee(c, dt);
   crewWork(c, dt, fighting);
   updateCapture(c, dt);
-  systems(c, c.player, dt, false, c.modifiers.weapon.reload, fighting);
-  // Enemy reload differs from the player; system damage still matters.
-  systems(c, c.enemy, dt, true, enemyReload(c), fighting);
+  systems(c, c.player, dt, false, fighting);
+  systems(c, c.enemy, dt, true, fighting);
   c.spreadClock += dt;
   if (c.spreadClock >= 4) {
     c.spreadClock -= 4;
@@ -180,10 +229,10 @@ export function step(c: Combat, dt: number) {
       });
     }
   }
-  if (c.player.charge >= 1 && output(c, c.player, 0) > 0 && c.player.power.cannons > 0) { c.player.charge = 0; impact(c, c.enemy, c.target, c.modifiers.weapon.damage, false, c.modifiers.weapon.roomMultiplier); }
+  if (c.player.charge >= 1 && systemOutput(c, c.player, 'cannons').amount > 0) { c.player.charge = 0; impact(c, c.enemy, c.target, c.modifiers.weapon.damage, false, c.modifiers.weapon.roomMultiplier); }
   // The enemy commits to a room once, late in the reload. Stalled guns hold both the charge and the
   // target; ward, dodge and bracing are all decided when the shot lands.
-  if (output(c, c.enemy, 0) > 0 && c.enemy.power.cannons > 0) {
+  if (systemOutput(c, c.enemy, 'cannons').amount > 0) {
     if ((c.incoming ?? null) === null && c.enemy.charge >= aimThreshold(c)) c.incoming = Math.floor(c.rng() * 6);
     if (c.enemy.charge >= 1) { const room = c.incoming!; c.enemy.charge = 0; c.incoming = null; impact(c, c.player, room, c.ghost ? 10 : 8, true); }
   }

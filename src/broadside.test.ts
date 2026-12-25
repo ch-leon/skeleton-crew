@@ -173,7 +173,7 @@ describe('the warning on the command line (#43)', () => {
   it('pausing keeps the warning readable, and a deliberate question is still answered', () => {
     const c = aimed(2), ui = createCommandUI(); c.paused = false;
     expect(tapRoom(c, ui, 'player', 2, {}).kind).toBe('paused'); expect(commandPrompt(c, ui).primary.text).toMatch(/^⚠ Broadside at your Sails/);
-    selectSystem(c, ui, 'sails'); expect(commandPrompt(c, ui).primary.text).toMatch(/^Sails: each power/); expect(commandPrompt(c, ui).secondary).toMatch(/Broadside/);
+    selectSystem(c, ui, 'sails'); expect(commandPrompt(c, ui).primary.text).toMatch(/^Sails: 5% dodge/); expect(commandPrompt(c, ui).secondary).toMatch(/Broadside/);
   });
 
   it('a held shot yields the main line to the selected pirate', () => {
