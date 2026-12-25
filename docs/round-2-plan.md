@@ -133,7 +133,7 @@ Use the same fixed 0.1-second simulation tick and pause gate as artillery:
 
 Tick order: advance movement/crossings; compute occupants; apply simultaneous melee; apply occupant hazards and work once; update capture; run systems and artillery; settle terminal hull results. Suppress safe-room regeneration for incapacitated crew, preserving the existing rule that they recover only after victory. When a staging/crossing slot is released, dequeue the next valid request on the following tick. Extract crew work from the current systems loop so it cannot execute twice. Pause/result checks occur before every simulation mutation.
 
-Enemy AI uses a deterministic decision clock (every 2 active seconds). Prioritize defending a home room containing invaders, then returning an abroad pirate below 25 HP. When the hook is ready, send at most one boarder abroad, keeping at least one conscious home defender; target player Cannons first, then Ward if Cannons already contains an enemy boarder. Telegraph the 2-second hook attachment and destination in the event strip. Defender movement uses the same APIs as player orders. No AI action during pause or after result.
+Enemy AI uses a deterministic decision clock (every 2 active seconds). Prioritize defending a home room containing invaders, then returning an abroad pirate below 25 HP. When the hook is ready, send at most one boarder abroad, keeping at least one conscious home defender; target player Cannons first, then Ward if Cannons already contains an enemy boarder. Telegraph the 2-second hook attachment and destination in the event strip. Defender movement uses the same APIs as player orders. No AI action during pause or after result. *(Extended by #47: see [Decisions revisited](#decisions-revisited).)*
 
 ### Battle completion and rendering
 
@@ -273,3 +273,11 @@ Out of scope: save/resume, multiple sectors, procedural room layouts, ship upgra
 **Now.** A pirate is always in one real room and moves through adjacent rooms at the same 1.2 s per step, so an undisturbed trip takes as long as before. The rest of the Round 2 rule stands: a mover can be attacked, but does not attack, work or start a capture. The full rules are under *Walking* in [SPEC.md](SPEC.md), and the measured balance change is in [BENCHMARK.md](BENCHMARK.md).
 
 **Still open.** Passing pirates are struck but never stopped. Whether a defender should block the way is a separate trial. Routes do not avoid enemies, only fire and deep water.
+
+### Enemy crew now look after their ship (#47)
+
+**Round 2 decision.** On the 2 s clock, enemy pirates only met boarders, retreated and raided. Otherwise they stood where they were and worked on that one room.
+
+**Why it changed.** Where you aimed barely mattered. The defender at the Cannons kept that room at 95% while other rooms burned for minutes with nobody going to help, and nothing the cannons did could draw a defender away from a room you wanted to raid.
+
+**Now.** The same clock gives each of them one job: boarders, fires, breaches, broken systems, then their own post. The Round 2 limits stand: one hook, one boarder abroad, and a final defender who never leaves the ship. The rules are under *Enemy crew* in [SPEC.md](SPEC.md) and the measured change is in [BENCHMARK.md](BENCHMARK.md).

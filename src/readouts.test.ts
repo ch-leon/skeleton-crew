@@ -186,16 +186,18 @@ describe('combat results change only on purpose (#44)', () => {
   // The hash covers every bit of the final state. An intended balance change should re-record these; a
   // display change never should. Recorded on main before #44 (each rule computed its own output), and again
   // for #46: crew now walk room by room, so they meet the hazards and fights on the way, keep completed steps
-  // when redirected, and stop where they are when they fall. Seed 3 now wins at 203.5 s instead of 208.3 s; the
+  // when redirected, and stop where they are when they fall. Again for #47:
+  // enemy pirates leave their posts for fires, breaches and broken systems, then go back, and carry a `job`. This
+  // script wrecks enemy rooms on purpose, so they mend a lot: seed 3 now wins at 216.1 s instead of 203.5 s; the
   // others still run the full 300 s. Policy-level effect: docs/BENCHMARK.md.
   it.each([
-    [1, false, 'null 300.0 dc98991b'],
-    [2, false, 'null 300.0 d9cd2047'],
-    [3, false, 'win 203.5 f8bd2098'],
-    [4, false, 'null 300.0 a334d7e6'],
-    [5, true, 'null 300.0 4db182b2'],
-    [6, true, 'null 300.0 5d201c75'],
-    [7, true, 'null 300.0 c3d33603'],
-    [8, true, 'null 300.0 8ce14f58'],
+    [1, false, 'null 300.0 2516e53a'],
+    [2, false, 'null 300.0 740e2383'],
+    [3, false, 'win 216.1 68e12a73'],
+    [4, false, 'null 300.0 fd4b07d'],
+    [5, true, 'null 300.0 4ca44b28'],
+    [6, true, 'null 300.0 855c7f1b'],
+    [7, true, 'null 300.0 88974cf'],
+    [8, true, 'null 300.0 9c91e821'],
   ] as [number, boolean, string][])('seed %i, boss %s', (seed, boss, expected) => { expect(fingerprint(seed, boss)).toBe(expected); });
 });

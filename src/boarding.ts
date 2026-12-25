@@ -1,4 +1,5 @@
 import type { Combat, Pirate, Ship } from './combat';
+import { enemyJobs, jobText } from './enemy-crew';
 import { stand, walk, walkTo } from './movement';
 export type Faction = 'player' | 'enemy';
 export type ShipId = Faction;
@@ -46,7 +47,7 @@ export function moveCrewById(c: Combat, id: string, shipId: ShipId, room: number
   release(c, p); walkTo(c[shipId].rooms, p, room); return yes;
 }
 function queue(c: Combat, p: Pirate, room: number, retreat: boolean): OrderResult {
-  release(c, p); stand(p);
+  release(c, p); stand(p); delete p.job;
   p.transit = { originShip: p.shipId, originRoom: 4, destinationShip: retreat ? p.faction : p.faction === 'player' ? 'enemy' : 'player', destinationRoom: room, phase: 'queued', remaining: 0, retreat };
   c.boarding.hooks[p.faction].queue.push(p.id);
   c.events.push(`${p.name}: ${retreat ? 'retreat queued' : `boarding ${roomName(room)}`}.`);
@@ -64,17 +65,24 @@ export function queueRetreat(c: Combat, id: string): OrderResult {
   if (p.shipId === p.faction) return no('Already home');
   return queue(c, p, 4, true);
 }
+/** The enemy's 2 s decision: a job for everyone at home (#47), then retreats, then whether to send a boarder. */
 function ai(c: Combat) {
-  const home = occupants(c, 'enemy').filter(p => p.faction === 'enemy' && conscious(p));
-  const invader = occupants(c, 'enemy').find(p => p.faction === 'player' && conscious(p));
-  if (invader) {
-    const defender = home.find(p => !p.transit && p.destination === invader.room) ?? home.find(p => p.transit?.phase !== 'crossing');
-    if (defender && (defender.transit || defender.destination !== invader.room)) moveCrewById(c, defender.id, 'enemy', invader.room);
+  const jobs = enemyJobs(c);
+  for (const [p, job] of jobs) {
+    if (p.transit || p.destination !== job.room) {
+      // Said once, as they set off from where they were standing.
+      if (job.kind !== 'post' && !p.travel && p.room !== job.room) c.events.push(`Enemy ${p.name} leaves ${roomName(p.room)}: ${jobText(job)}.`);
+      moveCrewById(c, p.id, 'enemy', job.room);
+    }
+    p.job = job;
   }
   for (const p of c.enemy.crew) if (p.shipId === 'player' && conscious(p) && p.health < BOARDING.retreatHealth && !p.transit) queueRetreat(c, p.id);
-  if (invader || home.length < 2 || c.boarding.hooks.enemy.cooldown > 0 || c.enemy.crew.some(p => p.shipId === 'player' || p.transit)) return;
-  const p = home.find(p => !p.transit);
-  if (p) queueBoard(c, p.id, occupants(c, 'player', 0).some(q => q.faction === 'enemy') ? 1 : 0);
+  const invaded = occupants(c, 'enemy').some(p => p.faction === 'player' && conscious(p));
+  // The final defender never leaves the ship. The next raider is always the first pirate at home: while a fire
+  // or a repair keeps them busy the raid waits, rather than sending a fresh pirate and emptying another post.
+  if (invaded || jobs.size < 2 || c.boarding.hooks.enemy.cooldown > 0 || c.enemy.crew.some(p => p.shipId === 'player' || p.transit)) return;
+  const raider = c.enemy.crew.find(p => jobs.has(p))!, { kind } = jobs.get(raider)!;
+  if (kind === 'post' || kind === 'rest') queueBoard(c, raider.id, occupants(c, 'player', 0).some(q => q.faction === 'enemy') ? 1 : 0);
 }
 /** Movement/crossings only; combat owns the subsequent melee/work/capture/system passes. */
 export function stepBoarding(c: Combat, dt: number) {

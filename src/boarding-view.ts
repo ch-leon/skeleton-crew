@@ -1,12 +1,14 @@
 import { postOf, ROOM_NAMES, type Combat } from './combat';
 import { postOffer } from './commands';
 import { allCrew, type CommandMode, type ShipId } from './boarding';
+import { jobOf, jobText } from './enemy-crew';
 import './boarding.css';
 export interface BoardingViewState { combat: Combat; selectedId: string | null; mode: CommandMode; prompt?: { primary: { text: string }; secondary: string } }
 export interface BoardingCommands { selectCrew: (id: string) => void; setMode: (mode: CommandMode) => void; retreat: (id: string) => void; cancel: (id: string) => void; makePost: (id: string) => void }
 export function locationLabel(p: ReturnType<typeof allCrew>[number]): string {
   if (p.transit) return `${p.transit.phase === 'crossing' ? 'Transit' : p.shipId === p.faction ? 'Home' : 'Abroad'} · ${p.transit.retreat ? 'Retreat' : 'Board'}: ${p.transit.phase} → ${p.transit.destinationShip} ${ROOM_NAMES[p.transit.destinationRoom]}${p.transit.remaining ? ` (${p.transit.remaining.toFixed(1)}s)` : ''}`;
-  return `${p.shipId === p.faction ? 'Home' : 'Abroad'} · ${ROOM_NAMES[p.room]}${p.travel ? ` → ${ROOM_NAMES[p.destination]}` : ''}`;
+  const job = jobOf(p);
+  return `${p.shipId === p.faction ? 'Home' : 'Abroad'} · ${ROOM_NAMES[p.room]}${p.travel ? ` → ${ROOM_NAMES[p.destination]}` : ''}${job ? ` · ${jobText(job)}` : ''}`;
 }
 export function roomActionLabel(mode: CommandMode, ship: ShipId, room: number): string {
   return `${mode === 'board' ? 'Board' : mode === 'aim' ? 'Aim cannons at' : mode === 'move' ? 'Move crew to' : mode === 'retreat' ? 'Retreat via' : 'Inspect'} ${ship} ship ${ROOM_NAMES[room]}`;

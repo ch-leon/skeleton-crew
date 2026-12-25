@@ -191,3 +191,7 @@
   .command-strip{grid-template-columns:1fr auto auto auto}
   .all-hands{grid-column:2}.orders-button:not(.all-hands){grid-column:3}.command-strip .resume{grid-column:4}
 }
+
+/* ---- enemy job symbols in the field guide (#47) ---- */
+.job-key{white-space:nowrap}
+.job-key .job-symbol{vertical-align:-3px;color:#fff3d2}
