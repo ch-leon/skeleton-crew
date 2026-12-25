@@ -17,7 +17,7 @@
  *
  * Run `npm run benchmark` (see docs/BENCHMARK.md for options and baselines).
  */
-import { allocate, createCombat, seeded, step, type Combat, type Pirate } from './combat';
+import { allocate, createCombat, incomingBroadside, seeded, step, type Combat, type Pirate } from './combat';
 import { nodeAt, passages } from './chart';
 import { commitJump, completeVisit, createRun, encounters } from './run';
 import { routeRoomOrder, type FeatureAdapters } from './contracts';
@@ -29,7 +29,7 @@ import { createPortStock, purchase, type ItemId } from './port';
 export const BENCHMARK = { dt: 0.1, maxSeconds: 1200, seeds: [1, 100] as [number, number] } as const;
 export type Stage = 'opening' | 'second' | 'boss';
 export const STAGES: Stage[] = ['opening', 'second', 'boss'];
-export type PolicyId = 'no-orders' | 'rook-only' | 'original-stations' | 'rook-nell' | 'rook-nell-power' | 'threat-response';
+export type PolicyId = 'no-orders' | 'rook-only' | 'original-stations' | 'rook-nell' | 'rook-nell-power' | 'threat-response' | 'brace-broadside';
 export interface Policy {
   id: PolicyId; label: string;
   /** Orders given on the opening pause, before Resume. */
@@ -99,11 +99,33 @@ export const POLICIES: Policy[] = [
       }
     },
   },
+  {
+    // The same stations as `original-stations`, plus one habit: when the enemy marks a room nobody is
+    // bracing, the pirate whose post is not a charging system (Nell, at the pumps) runs there and braces.
+    // They put out whatever the shot started in that room, then go back to their post.
+    id: 'brace-broadside', label: 'Original stations + brace the marked room',
+    setup(c, order) { for (const [id, room] of Object.entries(ORIGINAL_STATIONS)) move(order, c.player.crew, id, room); posts.set(c, new Map(c.player.crew.map(p => [p.id, p.destination]))); },
+    react(c, order) {
+      const shot = incomingBroadside(c), crew = c.player.crew, post = posts.get(c)!;
+      const free = (p: Pirate) => atHome(p) && post.get(p.id) !== CANNONS && post.get(p.id) !== WARD;
+      if (shot && !shot.held && !crew.some(p => atHome(p) && p.destination === shot.room)) {
+        const candidate = crew.filter(free).sort((a, b) => distance(a.room, shot.room) - distance(b.room, shot.room) || (a.id < b.id ? -1 : 1))[0];
+        if (candidate) order(candidate.id, shot.room);
+      }
+      for (const p of crew) {
+        const home = post.get(p.id)!, here = c.player.rooms[p.destination];
+        if (!free(p) || p.destination === home || p.destination === shot?.room || here.fire > 0 || here.breach > 0) continue;
+        order(p.id, home);
+      }
+    },
+  },
 ];
 
 export interface FightMetrics {
   seed: number; stage: Stage; result: 'win' | 'lose' | 'timeout'; activeSeconds: number; hullLoss: number;
   captures: number; firstHazard: number | null; incapacitations: number; orders: number;
+  /** Fires and breaches that started in a player room that had none. */
+  hazards: number;
 }
 export interface VoyageMetrics { seed: number; policy: PolicyId; outcome: 'win' | 'lose' | 'timeout'; endedAt: string; fights: FightMetrics[] }
 
@@ -130,9 +152,11 @@ export function runFight(c: Combat, policy: Policy, seed: number, stage: Stage, 
   };
   const startHull = c.player.hull;
   c.paused = true; policy.setup(c, order); c.paused = false;
-  let captures = 0, incapacitations = 0, firstHazard: number | null = null;
+  let captures = 0, incapacitations = 0, hazards = 0, firstHazard: number | null = null;
   let captured = c.boarding.capture.player.map(x => x.captured);
   let conscious = c.player.crew.map(p => p.health > 0);
+  const hurt = () => c.player.rooms.flatMap(r => [r.fire > 0, r.breach > 0]);
+  let hurting = hurt();
   const limit = Math.round(BENCHMARK.maxSeconds / BENCHMARK.dt);
   for (let i = 0; i < limit && !c.result; i++) {
     policy.react?.(c, order);
@@ -141,9 +165,11 @@ export function runFight(c: Combat, policy: Policy, seed: number, stage: Stage, 
     captures += now.filter((v, r) => v && !captured[r]).length; captured = now;
     const awake = c.player.crew.map(p => p.health > 0);
     incapacitations += awake.filter((v, k) => !v && conscious[k]).length; conscious = awake;
+    const hurtNow = hurt();
+    hazards += hurtNow.filter((v, k) => v && !hurting[k]).length; hurting = hurtNow;
     if (firstHazard === null && (c.player.rooms.some(r => r.fire > 0 || r.breach > 0) || c.boarding.capture.player.some(x => x.progress > 0 || x.captured) || c.enemy.crew.some(p => p.shipId === 'player' && p.health > 0 && p.transit?.phase !== 'crossing'))) firstHazard = round(c.elapsed);
   }
-  return { seed, stage, result: c.result ?? 'timeout', activeSeconds: round(c.elapsed), hullLoss: round(startHull - c.player.hull), captures, firstHazard, incapacitations, orders };
+  return { seed, stage, result: c.result ?? 'timeout', activeSeconds: round(c.elapsed), hullLoss: round(startHull - c.player.hull), captures, firstHazard, incapacitations, orders, hazards };
 }
 const round = (n: number) => Math.round(n * 10) / 10;
 
@@ -177,7 +203,7 @@ export function runVoyage(seed: number, policy: Policy, options: VoyageOptions =
   return { seed, policy: policy.id, outcome: run.terminalOutcome === 'win' ? 'win' : 'lose', endedAt: run.terminalOutcome === 'win' ? 'boss' : last && last.result === 'lose' ? last.stage : run.terminalReason || 'unknown', fights };
 }
 
-export interface StageSummary { fights: number; wins: number; losses: number; timeouts: number; meanSeconds: number; meanHullLoss: number; captures: number; meanFirstHazard: number | null; hazardFree: number; incapacitations: number }
+export interface StageSummary { fights: number; wins: number; losses: number; timeouts: number; meanSeconds: number; meanHullLoss: number; captures: number; meanFirstHazard: number | null; hazardFree: number; incapacitations: number; meanHazards: number }
 export interface PolicySummary { policy: PolicyId; label: string; voyages: number; wins: number; losses: number; timeouts: number; stages: Record<Stage, StageSummary> }
 
 export function summarize(policy: Policy, voyages: VoyageMetrics[]): PolicySummary {
@@ -191,7 +217,7 @@ export function summarize(policy: Policy, voyages: VoyageMetrics[]): PolicySumma
       timeouts: fights.filter(f => f.result === 'timeout').length, meanSeconds: mean(fights.map(f => f.activeSeconds)),
       meanHullLoss: mean(fights.map(f => f.hullLoss)), captures: fights.reduce((n, f) => n + f.captures, 0),
       meanFirstHazard: hazards.length ? mean(hazards) : null, hazardFree: fights.length - hazards.length,
-      incapacitations: fights.reduce((n, f) => n + f.incapacitations, 0),
+      incapacitations: fights.reduce((n, f) => n + f.incapacitations, 0), meanHazards: mean(fights.map(f => f.hazards)),
     };
   }
   return { policy: policy.id, label: policy.label, voyages: voyages.length, wins: voyages.filter(v => v.outcome === 'win').length, losses: voyages.filter(v => v.outcome === 'lose').length, timeouts: voyages.filter(v => v.outcome === 'timeout').length, stages };
@@ -231,10 +257,10 @@ const pad = (value: string | number, width: number) => String(value).padStart(wi
 export function formatSummaries(summaries: PolicySummary[], title = 'FULL VOYAGES'): string {
   const lines = [`${title}`, `${'policy'.padEnd(50)}${pad('voyages', 8)}${pad('win', 5)}${pad('lose', 5)}${pad('t/o', 5)}`];
   for (const s of summaries) lines.push(`${s.label.padEnd(50)}${pad(s.voyages, 8)}${pad(s.wins, 5)}${pad(s.losses, 5)}${pad(s.timeouts, 5)}`);
-  lines.push('', `${'policy / stage'.padEnd(62)}${pad('fights', 7)}${pad('win', 5)}${pad('lose', 5)}${pad('t/o', 5)}${pad('secs', 7)}${pad('hull-', 7)}${pad('capt', 6)}${pad('hazard', 8)}${pad('calm', 6)}${pad('incap', 7)}`);
+  lines.push('', `${'policy / stage'.padEnd(62)}${pad('fights', 7)}${pad('win', 5)}${pad('lose', 5)}${pad('t/o', 5)}${pad('secs', 7)}${pad('hull-', 7)}${pad('capt', 6)}${pad('hazard', 8)}${pad('calm', 6)}${pad('incap', 7)}${pad('fires', 7)}`);
   for (const s of summaries) for (const stage of STAGES) {
     const x = s.stages[stage];
-    lines.push(`${`${s.label} · ${stage}`.padEnd(62)}${pad(x.fights, 7)}${pad(x.wins, 5)}${pad(x.losses, 5)}${pad(x.timeouts, 5)}${pad(x.meanSeconds.toFixed(1), 7)}${pad(x.meanHullLoss.toFixed(1), 7)}${pad(x.captures, 6)}${pad(x.meanFirstHazard === null ? '-' : x.meanFirstHazard.toFixed(1), 8)}${pad(x.hazardFree, 6)}${pad(x.incapacitations, 7)}`);
+    lines.push(`${`${s.label} · ${stage}`.padEnd(62)}${pad(x.fights, 7)}${pad(x.wins, 5)}${pad(x.losses, 5)}${pad(x.timeouts, 5)}${pad(x.meanSeconds.toFixed(1), 7)}${pad(x.meanHullLoss.toFixed(1), 7)}${pad(x.captures, 6)}${pad(x.meanFirstHazard === null ? '-' : x.meanFirstHazard.toFixed(1), 8)}${pad(x.hazardFree, 6)}${pad(x.incapacitations, 7)}${pad(x.meanHazards.toFixed(1), 7)}`);
   }
   return lines.join('\n');
 }

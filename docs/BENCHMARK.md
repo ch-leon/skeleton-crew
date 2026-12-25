@@ -41,6 +41,7 @@ and policies deterministic.
 | `rook-nell` | Rook and Nell together in Cannons (Vesper is not ordered). |
 | `rook-nell-power` | As `rook-nell`, then power 3 Cannons / 3 Ward (Sails and Pumps freed first). |
 | `threat-response` | Rook → Cannons. Before every step it reacts to **visible** threats only: an enemy hook attached or crossing towards a room, a boarder in a room, or visible fire, breach or deep water. The nearest free pirate (stable-ID tie-break, Rook only leaves Cannons for a Cannons threat) pauses, is ordered there and the battle resumes. Pirates return to their post when the threat clears. |
+| `brace-broadside` | As `original-stations`. When the enemy marks a room nobody covers, the pirate whose post does not charge a system (Nell) runs there and braces, puts out any fire or breach in that room, then returns to the pumps. Rook and Vesper never leave their posts. |
 
 ## Output format
 
@@ -59,6 +60,7 @@ when the first-listed route passes it) and **boss**. Per stage:
 - `capt` player rooms captured by boarders (total transitions to captured)
 - `hazard` mean active second of the first hazard (fire, breach, capture progress or a boarder aboard); `calm` fights with no hazard
 - `incap` player crew incapacitations (total)
+- `fires` mean number of times a player room caught fire or was breached (including spread; new in #43)
 
 `--json` emits the same summaries (`summaries[]`, `stages.opening|second|boss`) plus the seed
 range, step, limit, repeat count and the `identical` repeat check.
@@ -126,3 +128,41 @@ ISOLATED ITEM TEST at 03c14f9 (fixture wallet, not a full run; original stations
 ## After Round 3 (#13 station restore)
 
 See the section appended below when this branch's benchmark is recorded.
+
+## Aimed broadsides and bracing (#43)
+
+Recorded on `feat/issue-43-broadside-warning`, seeds 1–100, run twice with identical output. All
+seven policies still win all 100 voyages, and the opening and second fights are unchanged (no hull
+lost), so only the boss rows are listed.
+
+```
+policy / stage                                                 fights  win lose  t/o   secs  hull-  capt  hazard  calm  incap  fires
+No orders · boss                                                  100  100    0    0  303.6   62.6     0     7.1     0      0   11.5
+Rook only (Cannons) · boss                                        100  100    0    0  303.6   62.6     0     7.1     0      0   11.5
+Original stations · boss                                          100  100    0    0  303.6   62.6     0     7.1     0      0   11.5
+Rook + Nell at Cannons · boss                                     100  100    0    0  297.5   70.0     0     7.1     0      0   12.7
+Rook + Nell at Cannons + power 3 Cannons / 3 Ward · boss          100  100    0    0  183.3    0.0     0     7.1     0      0    0.0
+Rook at Cannons + defend visible threats · boss                   100  100    0    0  302.3   52.1     0     7.1     0      0    4.5
+Original stations + brace the marked room · boss                  100  100    0    0  302.5   44.4     0     7.1     0      0    3.4
+```
+
+Boss fights before (main at 5b54796) and after. The "before" fire counts were measured on main with
+the same counting rule:
+
+| Policy | Hull lost before | after | Fires/breaches before | after |
+| --- | --- | --- | --- | --- |
+| Original stations | 62.8 | 62.6 | 12.9 | 11.5 |
+| Rook + Nell at Cannons | 71.8 | 70.0 | not measured | 12.7 |
+| Rook at Cannons + defend visible threats | 52.8 | 52.1 | 5.5 | 4.5 |
+| Original stations + brace the marked room | n/a | **44.4** | n/a | **3.4** |
+
+- **Why existing rows moved:** the target is now drawn 4 s before the shot, so later rolls come out
+  in a different order. Pirates standing at their stations also brace those rooms without an order.
+- **Bracing against fixed stations, seed by seed:** less hull lost on 87 of 100 seeds (equal on 8),
+  and fewer fires and breaches on 91 (equal on 9).
+- **What the gain is made of:** with the brace odds switched off, the same policy still loses 44.4
+  hull but suffers 6.6 fires and breaches. The hull saving therefore comes from the *warning*: Nell is
+  already in the room and puts the fire out at once. Halving the odds is what cuts 6.6 to 3.4.
+- Most boss hull loss is the shot itself, which bracing does not reduce. Only ward and dodge do.
+- Three power each to Cannons and Ward still loses no hull at all, so the warning does not matter to
+  that allocation. Tuning the pressure belongs to #16.

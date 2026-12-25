@@ -11,7 +11,8 @@ A fantasy pirate, FTL-style real-time-with-pause roguelite for **landscape iPhon
 3. Tap **Cannons** on the bottom rail, then an enemy room to target it. Cannons automatically repeat fire when charged; the gold outline marks the target. Tapping an enemy room without choosing Cannons lets you inspect it.
 4. Use **− / +** to distribute six power across Cannons, Ward-witch, Sails and Bilge pumps. Free power from one system before adding it elsewhere. Each system supports 0–3 power. The rail shows power pips; the command strip shows cannon charge.
 5. Click or tap the battlefield to pause, give orders, then press **Resume**. Desktop also supports Space when a button does not have focus. Switching tabs or turning a phone upright pauses combat. On desktop, resizing the window keeps your voyage running.
-6. Sink the enemy before your hull reaches zero. Battles pay gold; encounters offer repairs or morale. Defeat the Pale Sovereign to break the curse. Read your ship’s log, then sail again.
+6. Watch the gauge over the enemy Cannons. For the last four seconds of the reload the target room is bracketed and labelled **AIMED**. A pirate standing there and not fighting **braces** it (**BRACED**), halving the fire and breach chance. Adding Sails power before the shot lands also raises your chance to dodge. Capturing the enemy Cannons puts the shot on hold.
+7. Sink the enemy before your hull reaches zero. Battles pay gold; encounters offer repairs or morale. Defeat the Pale Sovereign to break the curse. Read your ship’s log, then sail again.
 
 **The crew:** Rook / Gunner reloads faster when stationed at Cannons. Nell / Mender extinguishes, seals, and repairs faster. Vesper / Witch-touched strengthens ward recharge when stationed at Ward-witch. Their roster shows morale (MRL), health (HP), and destination. Morale below 35 slows movement and work; fire can incapacitate crew. Crew recover health after a win.
 
@@ -43,7 +44,7 @@ npm run preview
 
 The ship cutaways, room interiors, crew sprites, portraits and ferryman illustration come from two original paintings. For the source images, sprite dimensions and texture preparation command, see the [Hollow Sea artwork guide](art/README.md).
 
-Combat lives in `src/combat.ts`, independent of canvas/DOM. Vitest covers pause invariance, power limits, wards/dodge, crew movement/morale, reload/traits, flooding/pumps, spreading fire, crew damage control, enemy fire and battle outcomes. Twenty seeded first battles also check average pacing against the 180–300 second target. Rendering is in `src/render.ts` (ship and pirate identity in `src/identity.ts`, transient effects in `src/vfx.ts`, driven by the combat cue log in `src/cues.ts`); sound is in `src/audio.ts`; crew memory, loyalty and mutiny rules are in `src/crew-memory.ts`; voyage and touch controls are in `src/app.ts`. See [the short specification](docs/SPEC.md) and [validation record](docs/VALIDATION.md).
+Combat lives in `src/combat.ts`, independent of canvas/DOM. Vitest covers pause invariance, power limits, wards/dodge, crew movement/morale, reload/traits, flooding/pumps, spreading fire, crew damage control, enemy fire, aimed broadsides and bracing, and battle outcomes. Twenty seeded first battles also check average pacing against the 180–300 second target. Rendering is in `src/render.ts` (ship and pirate identity in `src/identity.ts`, transient effects in `src/vfx.ts`, driven by the combat cue log in `src/cues.ts`); sound is in `src/audio.ts`; crew memory, loyalty and mutiny rules are in `src/crew-memory.ts`; voyage and touch controls are in `src/app.ts`. See [the short specification](docs/SPEC.md) and [validation record](docs/VALIDATION.md).
 
 ## GitHub Pages
 

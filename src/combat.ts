@@ -11,8 +11,15 @@ export interface Ship { hull: number; maxHull: number; ward: number; charge: num
 /** Structural snapshot seam: C derives these values; no equipment catalog logic lives here. */
 export interface CombatModifiers { weapon: { damage: number; reload: number; roomMultiplier: number }; damageControlMultiplier: number; wardCapacity: number }
 export const DEFAULT_COMBAT_MODIFIERS: CombatModifiers = { weapon: { damage: 10, reload: 16, roomMultiplier: 2 }, damageControlMultiplier: 1, wardCapacity: 12 };
-export interface Combat { boarding: BoardingState; modifiers: CombatModifiers; player: Ship; enemy: Ship; paused: boolean; elapsed: number; target: number; ghost: boolean; result: 'win' | 'lose' | null; events: string[]; effects: Effect[]; rng: () => number; spreadClock: number }
+export interface Combat { boarding: BoardingState; modifiers: CombatModifiers; player: Ship; enemy: Ship; paused: boolean; elapsed: number; target: number; ghost: boolean; result: 'win' | 'lose' | null; events: string[]; effects: Effect[]; rng: () => number; spreadClock: number;
+  /** Player room the enemy's loading broadside is aimed at; null until the warning window opens. */
+  incoming: number | null }
 export interface Effect { fromEnemy: boolean; room: number; kind: 'hit' | 'ward' | 'dodge'; life: number }
+/** The enemy commits to a room for the last `warning` seconds of a full-rate reload (#43). */
+export const BROADSIDE = { warning: 4, reload: 19, bossReload: 16.5, hazardChance: .3, braceMultiplier: .5 } as const;
+export const enemyReload = (c: Combat) => c.ghost ? BROADSIDE.bossReload : BROADSIDE.reload;
+/** Enemy charge at which the target is chosen. A damaged gun loads slower, so its warning lasts longer than 4 s, never shorter. */
+export const aimThreshold = (c: Combat) => 1 - BROADSIDE.warning / enemyReload(c);
 export const clamp = (n: number, min = 0, max = 1) => Math.max(min, Math.min(max, n));
 export function seeded(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 /** Stable home stations for the original crew; recruits start in Quarters. */
@@ -41,7 +48,7 @@ export function createCombat(player: Ship, ghost = false, rng = Math.random, mod
   // end-of-battle rescue still lands everyone in Cargo hold; this runs once, on entry.
   for (const p of player.crew) { p.room = p.destination = homeStation(p); p.travel = 0; p.shipId = 'player'; p.faction = 'player'; p.transit = null; }
   if (!legalPower(player.power)) player.power = { ...DEFAULT_POWER };
-  const c: Combat = { boarding: createBoarding(), modifiers: { ...modifiers, weapon: { ...modifiers.weapon } }, player, enemy, paused: true, elapsed: 0, target: 0, ghost, result: null, events: ['All hands to stations. Choose a target, then resume.'], effects: [], rng, spreadClock: 0 };
+  const c: Combat = { boarding: createBoarding(), modifiers: { ...modifiers, weapon: { ...modifiers.weapon } }, player, enemy, paused: true, elapsed: 0, target: 0, ghost, result: null, events: ['All hands to stations. Choose a target, then resume.'], effects: [], rng, spreadClock: 0, incoming: null };
   beginCues(c);
   return c;
 }
@@ -61,8 +68,20 @@ export function moveCrew(ship: Ship, index: number, room: number) {
 export function efficiency(ship: Ship, index: number) { const r = ship.rooms[index]; return Math.max(.3, r.health / 100 * (1 - r.water * .65)); }
 function output(c: Combat, ship: Ship, room: number) { return c.boarding.capture[shipId(c, ship)][room].captured ? 0 : efficiency(ship, room); }
 function traitBoost(c: Combat, ship: Ship, trait: Trait, room: number, fighting: Set<Pirate>) { const id = shipId(c, ship); return occupants(c, id, room).some(p => p.faction === id && p.trait === trait && stationary(p) && p.health > 0 && !fighting.has(p)) ? (trait === 'Gunner' ? 1.25 : 1.5) : 1; }
+/** The home pirate bracing one of the player's rooms: conscious, standing still and not in a fight. */
+export function bracingPirate(c: Combat, room: number): Pirate | null {
+  return occupants(c, 'player', room).find(p => p.faction === 'player' && p.health > 0 && stationary(p) && !engaged(c, p)) ?? null;
+}
+export interface Broadside { room: number; seconds: number; held: boolean; bracer: Pirate | null }
+/** The enemy's committed shot, or null. `held` means the guns are stalled, so the shot waits; `seconds` is then Infinity. */
+export function incomingBroadside(c: Combat): Broadside | null {
+  const room = c.incoming ?? null;
+  if (c.result || room === null) return null;
+  const rate = c.enemy.power.cannons / 2 * output(c, c.enemy, 0) / enemyReload(c);
+  return { room, seconds: rate > 0 ? (1 - c.enemy.charge) / rate : Infinity, held: rate <= 0, bracer: bracingPirate(c, room) };
+}
 export function impact(c: Combat, defender: Ship, roomIndex: number, damage: number, fromEnemy: boolean, roomMultiplier = 2) {
-  let kind: Effect['kind'] = 'hit';
+  let kind: Effect['kind'] = 'hit', bracer: Pirate | null = null;
   const ship = shipId(c, defender), attacker = ship === 'player' ? 'enemy' : 'player';
   emitCue(c, { kind: 'cannon', ship: attacker, room: roomIndex });
   if (c.rng() < defender.power.sails * .05 * output(c, defender, 2)) { kind = 'dodge'; emitCue(c, { kind: 'dodge', ship, room: roomIndex }); }
@@ -78,14 +97,17 @@ export function impact(c: Combat, defender: Ship, roomIndex: number, damage: num
       const r = defender.rooms[roomIndex];
       defender.hull = Math.max(0, defender.hull - damage);
       r.health = Math.max(0, r.health - damage * roomMultiplier);
-      if (c.rng() < .3) r.fire = clamp(r.fire + .35);
-      if (roomIndex >= 3 && c.rng() < .3) r.breach = clamp(r.breach + .4);
+      // Bracing changes the odds, never the number of rolls, so matched seeds stay comparable.
+      if (ship === 'player') bracer = bracingPirate(c, roomIndex);
+      const chance = BROADSIDE.hazardChance * (bracer ? BROADSIDE.braceMultiplier : 1);
+      if (c.rng() < chance) r.fire = clamp(r.fire + .35);
+      if (roomIndex >= 3 && c.rng() < chance) r.breach = clamp(r.breach + .4);
       for (const p of occupants(c, shipId(c, defender), roomIndex)) p.morale = Math.max(0, p.morale - 3);
     }
   }
   c.effects.push({ fromEnemy, room: roomIndex, kind, life: 1.1 });
   const side = fromEnemy ? 'Our' : 'Enemy';
-  c.events.push(kind === 'dodge' ? `${side} ship evaded a broadside.` : kind === 'ward' ? `${side} ward caught the cannonball.` : `${side} ${ROOM_NAMES[roomIndex].toLowerCase()} hit!`);
+  c.events.push(kind === 'dodge' ? `${side} ship evaded a broadside.` : kind === 'ward' ? `${side} ward caught the cannonball.` : `${side} ${ROOM_NAMES[roomIndex].toLowerCase()} hit!${bracer ? ` ${bracer.name} braced it.` : ''}`);
   c.events = c.events.slice(-24);
 }
 function systems(c: Combat, ship: Ship, dt: number, enemy: boolean, reload: number, fighting: Set<Pirate>) {
@@ -130,7 +152,7 @@ function crewWork(c: Combat, dt: number, fightingCrew: Set<Pirate>) {
 function settle(c: Combat) {
   if (c.player.hull <= 0) c.result = 'lose';
   else if (c.enemy.hull <= 0) c.result = 'win';
-  if (c.result) { c.paused = true; if (c.result === 'win') finalizeBoarding(c); }
+  if (c.result) { c.paused = true; c.incoming = null; if (c.result === 'win') finalizeBoarding(c); }
 }
 export function step(c: Combat, dt: number) {
   if (c.paused || c.result || dt <= 0) return;
@@ -143,7 +165,7 @@ export function step(c: Combat, dt: number) {
   updateCapture(c, dt);
   systems(c, c.player, dt, false, c.modifiers.weapon.reload, fighting);
   // Enemy reload differs from the player; system damage still matters.
-  systems(c, c.enemy, dt, true, c.ghost ? 16.5 : 19, fighting);
+  systems(c, c.enemy, dt, true, enemyReload(c), fighting);
   c.spreadClock += dt;
   if (c.spreadClock >= 4) {
     c.spreadClock -= 4;
@@ -159,7 +181,12 @@ export function step(c: Combat, dt: number) {
     }
   }
   if (c.player.charge >= 1 && output(c, c.player, 0) > 0 && c.player.power.cannons > 0) { c.player.charge = 0; impact(c, c.enemy, c.target, c.modifiers.weapon.damage, false, c.modifiers.weapon.roomMultiplier); }
-  if (c.enemy.charge >= 1 && output(c, c.enemy, 0) > 0 && c.enemy.power.cannons > 0) { c.enemy.charge = 0; impact(c, c.player, Math.floor(c.rng() * 6), c.ghost ? 10 : 8, true); }
+  // The enemy commits to a room once, late in the reload. Stalled guns hold both the charge and the
+  // target; ward, dodge and bracing are all decided when the shot lands.
+  if (output(c, c.enemy, 0) > 0 && c.enemy.power.cannons > 0) {
+    if ((c.incoming ?? null) === null && c.enemy.charge >= aimThreshold(c)) c.incoming = Math.floor(c.rng() * 6);
+    if (c.enemy.charge >= 1) { const room = c.incoming!; c.enemy.charge = 0; c.incoming = null; impact(c, c.player, room, c.ghost ? 10 : 8, true); }
+  }
   c.effects = c.effects.filter(e => (e.life -= dt) > 0);
   // Losing takes precedence for simultaneous sinking; defeat freezes the final snapshot.
   settle(c);
