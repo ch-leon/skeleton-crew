@@ -3,19 +3,21 @@
  * forwards taps here; orders themselves still go through `routeRoomOrder` and
  * the boarding API, so the benchmark, tests and UI share the same rules.
  *
- * Prompt priority: a system explanation just asked for while paused (#44), then
- * boarding danger, then order feedback, then a broadside about to land (#43),
+ * Prompt priority: an answer just asked for while paused (a system explanation, #44,
+ * or who All hands left behind, #45), then boarding danger, then order feedback, then a broadside about to land (#43),
  * then the selected pirate's real location and active order, then general
  * guidance. Feedback stays until the next deliberate action or a new urgent alert.
  */
-import { incomingBroadside, ROOM_NAMES, type Combat, type Pirate, type System } from './combat';
-import { cancelBoard, type CommandMode, type ShipId } from './boarding';
+import { homeStation, incomingBroadside, postOf, ROOM_NAMES, type Combat, type Pirate, type System } from './combat';
+import { cancelBoard, engaged, type CommandMode, type ShipId } from './boarding';
 import { routeRoomOrder, type FeatureAdapters } from './contracts';
 import { systemInfo } from './readouts';
 import { isNewAlert, playerThreats, threatKey, threatText } from './threats';
 
 export type Tone = 'danger' | 'error' | 'info' | 'ok' | 'guide';
-export interface Feedback { text: string; tone: Exclude<Tone, 'danger' | 'guide'>; alertKey: string; stateKey: string; system?: System }
+export interface Feedback { text: string; tone: Exclude<Tone, 'danger' | 'guide'>; alertKey: string; stateKey: string;
+  /** Shown ahead of a boarding alert until Resume: phones have one line, and the captain just asked. */
+  leads?: boolean }
 export interface CommandUI { selectedId: string | null; mode: CommandMode; feedback: Feedback | null }
 export type OutcomeKind = 'paused' | 'aimed' | 'selected' | 'deselected' | 'ordered' | 'info' | 'rejected' | 'mode';
 export interface Outcome { ok: boolean; kind: OutcomeKind; message: string }
@@ -150,8 +152,66 @@ export function selectSystem(c: Combat, ui: CommandUI, system: System): Outcome 
   if (system === 'cannons' && ui.mode === 'aim') { ui.mode = 'inspect'; return outcome(c, ui, true, 'mode'); }
   ui.mode = system === 'cannons' ? 'aim' : 'inspect';
   const result = outcome(c, ui, true, system === 'cannons' ? 'mode' : 'info', systemInfo(c, system), 'info');
-  ui.feedback!.system = system;
+  ui.feedback!.leads = true;
   return result;
+}
+
+/**
+ * Pirates All hands is about (#45): conscious, aboard the Wayward, without a boarding order, and neither at
+ * their post nor walking to it. The button shows while there are any. One who is fighting counts, because
+ * the tap explains why they stay; one who is abroad or down does not, or the button would outstay its use.
+ */
+export function awayFromPost(c: Combat): Pirate[] {
+  return c.result ? [] : c.player.crew.filter(p => p.health > 0 && home(p) && !p.transit && p.destination !== postOf(p));
+}
+/** Why All hands leaves a pirate where they are, or null. */
+function stayReason(c: Combat, p: Pirate): string | null {
+  if (p.health <= 0) return home(p) && p.room === postOf(p) ? null : 'is down';
+  if (crossing(p)) return 'is crossing';
+  if (!home(p)) return 'is aboard the enemy';
+  if (p.transit) return 'has boarding orders';
+  // Someone walking to their post has already left the fight on the captain's own order.
+  return engaged(c, p) && !(p.travel > 0 && p.destination === postOf(p)) ? `is fighting in ${room(p.room)}` : null;
+}
+const listNames = (names: string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/**
+ * All hands (#45): one tap pauses and orders every free pirate back to their post, through the same move
+ * order as a room tap. Anyone already on the way keeps their progress, so repeat taps change nothing.
+ */
+export function allHands(c: Combat, ui: CommandUI, features: FeatureAdapters): Outcome {
+  if (c.result) return outcome(c, ui, false, 'rejected', 'The battle is over.', 'error');
+  c.paused = true; ui.selectedId = null; ui.mode = 'inspect';
+  const sent: string[] = [], stayed: string[] = [], away = new Set(awayFromPost(c));
+  for (const p of c.player.crew) {
+    const reason = stayReason(c, p);
+    if (reason) { stayed.push(`${p.name} ${reason}`); continue; }
+    if (!away.has(p)) continue;
+    const result = routeRoomOrder(c, 'move', p.id, 'player', postOf(p), features);
+    if (result.ok) sent.push(p.name); else stayed.push(`${p.name} can't move`);
+  }
+  const lead = sent.length ? `${listNames(sent)} to ${sent.length > 1 ? 'their posts' : 'their post'} on Resume.` : 'Nobody else to send.';
+  const result = outcome(c, ui, sent.length > 0, sent.length ? 'ordered' : 'info', `All hands: ${lead}${stayed.length ? ` Staying: ${stayed.join(', ')}.` : ''}`, sent.length ? 'ok' : 'info');
+  ui.feedback!.leads = true;
+  return result;
+}
+
+/** The room "Make this their post" would give this pirate, or null when it has nothing to offer. A walker's is where they are going. */
+export function postOffer(c: Combat, p: Pirate | undefined): number | null {
+  return !p || c.result || p.health <= 0 || !home(p) || p.transit || p.destination === postOf(p) ? null : p.destination;
+}
+export function makePost(c: Combat, ui: CommandUI): Outcome {
+  const p = findOwned(c, ui.selectedId);
+  if (c.result) return outcome(c, ui, false, 'rejected', 'The battle is over.', 'error');
+  if (!p) return outcome(c, ui, false, 'rejected', 'Select a pirate first.', 'error');
+  c.paused = true;
+  const post = postOffer(c, p);
+  if (post === null) {
+    const why = p.health <= 0 ? readableReason(c, 'Crew incapacitated', p) : !home(p) || p.transit ? `${p.name} must be aboard the Wayward without boarding orders.` : `${room(postOf(p))} is already ${p.name}'s post.`;
+    return outcome(c, ui, false, 'rejected', why, 'error');
+  }
+  if (post === homeStation(p)) delete p.post; else p.post = post;
+  return outcome(c, ui, true, 'info', `${room(post)} is now ${p.name}'s post for this voyage. All hands and new battles send them there.`, 'ok');
 }
 
 /** Board / retreat / cancel from the crew orders dialog. */
@@ -219,7 +279,7 @@ export function commandPrompt(c: Combat, ui: CommandUI): Prompt {
   const boarding = threats.find(t => t.kind !== 'aimed');
   // Phones show one line. The tap paused the battle and Resume clears the answer, so leading with it
   // delays nothing; the boarded room keeps its badge on the ship meanwhile.
-  const explained = !!ui.feedback?.system && c.paused;
+  const explained = !!ui.feedback?.leads && c.paused;
   if (explained) lines.push({ text: ui.feedback!.text, tone: ui.feedback!.tone });
   if (boarding) lines.push({ text: threatText(boarding), tone: 'danger' });
   // A broadside comes every reload and phones show one line, so the answer to a deliberate tap goes

@@ -6,7 +6,9 @@ export type Trait = 'Gunner' | 'Mender' | 'Witch-touched' | 'None';
 export const SYSTEMS: System[] = ['cannons', 'ward', 'sails', 'pumps'];
 export const ROOM_NAMES = ['Cannons', 'Ward-witch', 'Sails', 'Bilge pumps', 'Cargo hold', 'Quarters'];
 export interface Room { health: number; fire: number; water: number; breach: number }
-export interface Pirate { id: string; faction: Faction; shipId: ShipId; transit: Transit | null; name: string; trait: Trait; room: number; destination: number; travel: number; morale: number; health: number }
+export interface Pirate { id: string; faction: Faction; shipId: ShipId; transit: Transit | null; name: string; trait: Trait; room: number; destination: number; travel: number; morale: number; health: number;
+  /** A station the captain gave them for this voyage (#45); absent means their `homeStation`. */
+  post?: number }
 export interface Ship { hull: number; maxHull: number; ward: number; charge: number; hitAgo: number; power: Record<System, number>; rooms: Room[]; crew: Pirate[] }
 /** Structural snapshot seam: C derives these values; no equipment catalog logic lives here. */
 export interface CombatModifiers { weapon: { damage: number; reload: number; roomMultiplier: number }; damageControlMultiplier: number; wardCapacity: number }
@@ -26,6 +28,8 @@ export function seeded(seed: number) { return () => { seed |= 0; seed = seed + 0
 export const HOME_STATIONS: Readonly<Record<string, number>> = { rook: 0, nell: 3, vesper: 1 };
 export const RECRUIT_STATION = 5;
 export function homeStation(p: Pick<Pirate, 'id'>): number { return HOME_STATIONS[p.id] ?? RECRUIT_STATION; }
+/** Where a pirate belongs: the post the captain gave them, or their home station. */
+export function postOf(p: Pick<Pirate, 'id' | 'post'>): number { return p.post ?? homeStation(p); }
 export const DEFAULT_POWER: Readonly<Record<System, number>> = { cannons: 2, ward: 2, sails: 1, pumps: 1 };
 export function legalPower(power: unknown): power is Record<System, number> {
   if (!power || typeof power !== 'object') return false;
@@ -44,9 +48,9 @@ export function createCombat(player: Ship, ghost = false, rng = Math.random, mod
   enemy.crew = Array.from({ length: ghost ? BOARDING.bossDefenders : BOARDING.defenders }, (_, i) => ({ id: `enemy-${i}`, faction: 'enemy', shipId: 'enemy', transit: null, name: ['Brine', 'Keel', 'Wraith'][i], trait: 'None', room: i === 0 ? 4 : i - 1, destination: i === 0 ? 4 : i - 1, travel: 0, morale: BOARDING.defenderMorale, health: BOARDING.defenderHealth }));
   enemy.power = { cannons: 2, ward: 1, sails: ghost ? 1 : 0, pumps: 1 };
   player.rooms = makeShip().rooms; player.ward = modifiers.wardCapacity; player.charge = 0; player.hitAgo = 9;
-  // Each battle opens with every owned pirate back at its home station (#13). The
+  // Each battle opens with every owned pirate back at its post: the home station (#13), or a room given in Crew orders (#45). The
   // end-of-battle rescue still lands everyone in Cargo hold; this runs once, on entry.
-  for (const p of player.crew) { p.room = p.destination = homeStation(p); p.travel = 0; p.shipId = 'player'; p.faction = 'player'; p.transit = null; }
+  for (const p of player.crew) { p.room = p.destination = postOf(p); p.travel = 0; p.shipId = 'player'; p.faction = 'player'; p.transit = null; }
   if (!legalPower(player.power)) player.power = { ...DEFAULT_POWER };
   const c: Combat = { boarding: createBoarding(), modifiers: { ...modifiers, weapon: { ...modifiers.weapon } }, player, enemy, paused: true, elapsed: 0, target: 0, ghost, result: null, events: ['All hands to stations. Choose a target, then resume.'], effects: [], rng, spreadClock: 0, incoming: null };
   beginCues(c);
