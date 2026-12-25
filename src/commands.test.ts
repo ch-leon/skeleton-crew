@@ -106,10 +106,10 @@ describe('one command path for battlefield taps (#17)', () => {
   it('system explanations stay until the next deliberate action or a new alert', () => {
     const c = createCombat(makeShip(), false, seeded(5)), ui = createCommandUI();
     selectSystem(c, ui, 'pumps');
-    expect(prompt(c, ui)).toMatch(/^Bilge pumps: each power drains/);
+    expect(prompt(c, ui)).toMatch(/^Bilge pumps: drain 3\.5%\/s in every room/);
     for (let i = 0; i < 30; i++) { syncCommands(c, ui); expect(commandPrompt(c, ui).primary.text).toMatch(/^Bilge pumps/); }
     selectCrew(c, ui, 'rook'); expect(prompt(c, ui)).not.toMatch(/Bilge/);
-    selectSystem(c, ui, 'sails'); expect(prompt(c, ui)).toMatch(/^Sails: each power adds 5%/);
+    selectSystem(c, ui, 'sails'); expect(prompt(c, ui)).toMatch(/^Sails: 5% dodge\. Each power adds 5%/);
     // The real AI launches a hook: the new alert displaces the explanation.
     c.paused = false;
     for (let i = 0; i < 100 && !playerThreats(c).length; i++) { step(c, .1); syncCommands(c, ui); }
