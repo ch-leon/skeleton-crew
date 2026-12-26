@@ -71,6 +71,10 @@ for (const engine of [webkit, chromium]) {
       [667, 320],
       [844, 390],
       [320, 568],
+      [320, 455],
+      [375, 500],
+      [390, 520],
+      [534, 540],
       [375, 667],
       [932, 430],
       [768, 1024],
@@ -78,8 +82,11 @@ for (const engine of [webkit, chromium]) {
     ]) {
       await p.setViewportSize({ width, height });
       await p.waitForTimeout(100);
-      await tap('#player');
-      await checkTargets(width, height);
+      for (const ship of ['enemy', 'player']) {
+        await tap('#' + ship);
+        assert.equal(await p.locator('#rooms button').count(), 6, ship + ' ' + width + 'x' + height);
+        await checkTargets(width, height);
+      }
       await move('[data-deck="1"]');
       await checkTargets(width, height);
       await move('#fit');

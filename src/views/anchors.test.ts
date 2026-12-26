@@ -9,7 +9,7 @@ describe('Ink ship anchors', () => {
     'keeps all three ladders on the matching rooms through camera changes at %i × %i',
     (width, height) => {
       const lens = new Lens();
-      lens.resize(width, height);
+      lens.resize(width, height, width < 535);
       const { combat } = new Duel();
       for (const camera of ['player', 'enemy', 'sea'] as const) {
         for (const close of [false, true]) {

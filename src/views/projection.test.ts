@@ -38,7 +38,7 @@ describe('Ink crew and projectile projection', () => {
     const d = new Duel();
     d.look(ship);
     const lens = new Lens();
-    lens.resize(844, 244);
+    lens.resize(844, 244, false);
     const { rooms, crew } = d.combat[ship];
     const p = crew[0];
     p.room = p.destination = 1;
@@ -66,7 +66,7 @@ describe('Ink crew and projectile projection', () => {
     const d = new Duel();
     d.look('sea');
     const lens = new Lens();
-    lens.resize(667, 190);
+    lens.resize(667, 190, false);
     d.combat.effects.push({ fromEnemy, room: 1, life: 1.1, kind: 'hit' });
     const vfx = new VfxState();
     vfx.bursts.push({ kind: 'muzzle', room: 0, ship: fromEnemy ? 'enemy' : 'player', born: 0, life: .35, seq: 1 });

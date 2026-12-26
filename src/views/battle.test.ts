@@ -19,7 +19,7 @@ describe('Black Fin camera playtest', () => {
       const d = new Duel(),
         c = d.combat;
       const lens = new Lens();
-      lens.resize(844, 244);
+      lens.resize(844, 244, false);
       const rolls: number[] = [],
         next = c.rng;
       c.rng = () => {
@@ -201,7 +201,7 @@ describe('Black Fin camera playtest', () => {
     ])
       for (const enemy of [true, false]) {
         const lens = new Lens();
-        lens.resize(w, h);
+        lens.resize(w, h, w < 535);
         for (let room = 0; room < 6; room++) {
           const { col, row } = place(enemy, room);
           lens.jump(row + 1, col);
@@ -224,7 +224,7 @@ describe('Black Fin camera playtest', () => {
     ]) {
       for (const camera of ['player', 'enemy', 'sea'] as const) {
         const lens = new Lens();
-        lens.resize(w, h);
+        lens.resize(w, h, w < 535);
         const all = layout(camera, w, h, lens, 0);
         expect(all[0].x).toBeGreaterThan(all[2].x);
         expect(all[6].x).toBeLessThan(all[8].x);

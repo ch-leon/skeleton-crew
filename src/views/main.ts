@@ -15,6 +15,9 @@ import { Duel, shortNames, type Camera } from './battle';
 import { detail, duty, message, nextShot, threats } from './readouts';
 
 const lens = new Lens();
+// The CSS controls follow the entire viewport. The canvas may be wider than
+// it is tall even in portrait once the command bars take their share.
+const bottomControls = matchMedia('(orientation: portrait) and (max-width: 534px)');
 const field = inkScene();
 let glideUntil = 0;
 let cancelGesture: () => void;
@@ -112,7 +115,7 @@ function start() {
   lastTime = performance.now();
   pending = 0;
   lens.stop();
-  lens.resize($('water').clientWidth, $('water').clientHeight);
+  lens.resize($('water').clientWidth, $('water').clientHeight, bottomControls.matches);
   lens.fitShip();
   cancelGesture = gestures($('rooms'), lens, paint, (_, event, button) => {
     if (dialog.open || duel.combat.result) return;
@@ -129,7 +132,7 @@ function paint() {
   const w = canvas.clientWidth,
     h = canvas.clientHeight;
   if (!w || !h) return;
-  lens.resize(w, h);
+  lens.resize(w, h, bottomControls.matches);
   const now = performance.now();
   $('quick').hidden = $('zoom').hidden = camera === 'sea';
   const full = lens.scale === lens.fit;

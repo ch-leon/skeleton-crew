@@ -4,7 +4,6 @@ import type { Box } from '../render';
 import type { Camera } from './battle';
 
 export const deckNames = ['Top deck', 'Gun deck', 'Hold'];
-export const narrow = (w: number, h: number) => w < 535 && w < h * 1.3;
 // The simulation numbers from the bow. The player ship faces right,
 // the opponent left. The six IDs remain unchanged under every transform.
 export function place(enemy: boolean, index: number) {
@@ -24,11 +23,10 @@ export class Lens extends Pan {
   get max() {
     return Math.max(this.floor * 1.5, this.fit * 2.4);
   }
-  resize(w: number, h: number) {
-    const mobile = narrow(w, h);
-    const height = mobile ? h - 56 : h;
-    if (this.w === w && height === this.h && this.portrait === mobile) return;
-    this.portrait = mobile;
+  resize(w: number, h: number, bottomControls: boolean) {
+    const height = bottomControls ? h - 56 : h;
+    if (this.w === w && height === this.h && this.portrait === bottomControls) return;
+    this.portrait = bottomControls;
     this.reset(w, Math.max(height, 1));
   }
   jump(deck: number, column?: number) {
