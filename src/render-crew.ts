@@ -43,7 +43,7 @@ const walksByBattle = new WeakMap<Combat, Map<Pirate, Walk>>();
  * what is left, along the deck and then up or down, so a new order or a changed line-up never makes them jump.
  * Positions are in room units: resizing the canvas only changes their projection.
  */
-function walkPose(paths: Map<Pirate, Walk>, p: Pirate, trip: Trip, station: Point, ahead: Point, time: number) {
+function walkPose(paths: Map<Pirate, Walk>, p: Pirate, trip: Trip, station: Point, ahead: Point, time: number, ladder?: number) {
   const moving = walking(p), { room } = trip, next = moving ? trip.route[0] : room, target = moving ? ahead : station;
   let path = paths.get(p);
   const same = path && path.room === room && (moving ? path.backBy === undefined && path.next === next && trip.step <= path.left + 1e-8 : path.backBy !== undefined);
@@ -55,18 +55,22 @@ function walkPose(paths: Map<Pirate, Walk>, p: Pirate, trip: Trip, station: Poin
     paths.set(p, path);
   }
   const left = path.backBy === undefined ? trip.step : Math.max(0, path.backBy - time), { position } = path;
-  const across = Math.abs(target.x - position.x), decks = Math.abs(target.y - position.y);
-  const distance = (across + decks) * (path.left > 0 ? clamp(1 - left / path.left) : 1);
-  if (distance > 0 && across > .02) path.faceLeft = target.x < position.x;
-  path.position = {
-    x: across ? mix(position.x, target.x, clamp(distance / across)) : target.x,
-    y: decks ? mix(position.y, target.y, clamp((distance - across) / decks)) : target.y,
-  };
+  // In a cutaway the ladder is fixed in the hull. Walk up to it, climb, then step off
+  // to the station, all in the same simulation step. A changed order can reverse the climb.
+  const decks = Math.abs(target.y - position.y);
+  const via = decks && ladder !== undefined ? room % 3 + ladder : target.x;
+  const approach = Math.abs(via - position.x), exit = Math.abs(target.x - via);
+  const distance = (approach + decks + exit) * (path.left > 0 ? clamp(1 - left / path.left) : 1);
+  const x = distance > approach + decks && exit
+    ? mix(via, target.x, clamp((distance - approach - decks) / exit))
+    : approach ? mix(position.x, via, clamp(distance / approach)) : via;
+  if (Math.abs(x - position.x) > .0001) path.faceLeft = x < position.x;
+  path.position = { x, y: decks ? mix(position.y, target.y, clamp((distance - approach) / decks)) : target.y };
   path.target = target; path.left = left;
   return path;
 }
 
-interface Actor extends Point {
+export interface Actor extends Point {
   pirate: Pirate;
   height: number;
   faceLeft: boolean;
@@ -84,7 +88,12 @@ function drawRope(ctx: CanvasRenderingContext2D, from: Point, to: Point, sag: nu
   ctx.restore();
 }
 
-function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selected: boolean, time: number, badges: (() => void)[], mark?: MarkShape) {
+export interface CrewArt {
+  // Optional custom rig for the isolated Ink battle.
+  place(actor: Actor): void;
+  draw(c: CanvasRenderingContext2D, actor: Actor, x: number, y: number, h: number): void;
+}
+function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selected: boolean, time: number, badges: (() => void)[], mark?: MarkShape, art?: CrewArt) {
   const { pirate: p, action, faceLeft } = actor;
   const color = crewColor(c, p);
   const phase = time * 8 + c[p.faction].crew.indexOf(p) * 1.7;
@@ -102,7 +111,8 @@ function drawActor(ctx: CanvasRenderingContext2D, c: Combat, actor: Actor, selec
     ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
   }
   ctx.globalAlpha = p.health > 0 ? 1 : .43;
-  if (!drawPirateArt(ctx, p, x, feetY, height, faceLeft)) {
+  if (art) art.draw(ctx, actor, x, feetY, height);
+  else if (!drawPirateArt(ctx, p, x, feetY, height, faceLeft)) {
     ctx.save(); ctx.translate(x, feetY); ctx.scale(direction * height / 27, height / 27);
     ctx.fillStyle = color; ctx.fillRect(-5, -22, 11, 8); ctx.fillRect(-6, -14, 12, 11);
     ctx.fillStyle = '#152830'; ctx.fillRect(-7, -24, 14, 4); ctx.fillRect(1, -19, 4, 2);
@@ -156,7 +166,7 @@ function drawRoute(ctx: CanvasRenderingContext2D, from: Point, stops: Point[], c
  * Draw each pirate in one place. A walker slides between the room the simulation has them in and the next one;
  * with reduced motion they stand in the first until they are in the second.
  */
-export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[], selected: Pirate | undefined, time: number, marks?: ReadonlyMap<string, MarkShape>, reduced = false) {
+export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[], selected: Pirate | undefined, time: number, marks?: ReadonlyMap<string, MarkShape>, reduced = false, art?: CrewArt) {
   const crew = allCrew(c);
   const paths = walksByBattle.get(c) ?? new Map<Pirate, Walk>();
   walksByBattle.set(c, paths);
@@ -172,7 +182,7 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
       && p.transit?.phase !== 'crossing' && !sliding(p));
     return { box, residents, shown: visibleCrew(residents, selected) };
   });
-  const height = Math.min(52, boxes[0].h - 17, boxes[0].h * .7);
+  const height = Math.min(art ? Infinity : 52, boxes[0].h - 17, boxes[0].h * .7);
   function deckPosition(ship: ShipId, index: number, p: Pirate): Point {
     const { box, residents, shown } = rooms[roomIndex(ship, index)];
     // Include an arriving pirate in the prospective lineup so a step ends at their actual station.
@@ -184,11 +194,17 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
   /** Where a walk crosses its `i`th room: at the foot or head of the ladder if they change deck there. */
   function wayPoint(ship: ShipId, route: number[], i: number, p: Pirate): Point {
     const here = deckPosition(ship, route[i], p), climbs = i + 1 < route.length && route[i + 1] % 3 === route[i] % 3;
-    return climbs ? { x: deckPosition(ship, route[i + 1], p).x, y: here.y } : here;
+    if (!climbs) return here;
+    const ladder = boxes[roomIndex(ship, route[i])].ladder;
+    return { x: ladder === undefined ? deckPosition(ship, route[i + 1], p).x : route[i] % 3 + ladder, y: here.y };
   }
   function project(ship: ShipId, position: Point): Point {
     const first = boxes[roomIndex(ship, 0)];
-    return { x: first.x + position.x * (first.w + 3), y: first.y + first.h - 5 + position.y * (first.h + 3) };
+    // First room is at the bow. Its neighbour determines the signed direction.
+    const mirrored = boxes[roomIndex(ship, 1)].x < first.x;
+    const x = first.x + (mirrored ? 1 - position.x : position.x) * (first.w + 3);
+    const y = (first.feetY ?? first.y + first.h - 5) + position.y * (first.h + 3);
+    return { x, y };
   }
   const actors: Actor[] = [];
   let route: { from: Point; stops: Point[] } | undefined;
@@ -210,7 +226,8 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
       action = 'cross';
     } else if (sliding(p)) {
       const trip = tripOf(c[p.shipId].rooms, p), station = deckPosition(p.shipId, trip.room, p);
-      const path = walkPose(paths, p, trip, station, trip.route.length ? wayPoint(p.shipId, trip.route, 0, p) : station, c.elapsed);
+      const next = trip.route.length ? wayPoint(p.shipId, trip.route, 0, p) : station;
+      const path = walkPose(paths, p, trip, station, next, c.elapsed, boxes[roomIndex(p.shipId, trip.room)].ladder);
       point = project(p.shipId, path.position);
       faceLeft = path.faceLeft;
       action = 'walk';
@@ -224,17 +241,28 @@ export function drawCrew(ctx: CanvasRenderingContext2D, c: Combat, boxes: Box[],
       } else if (p.health > 0 && engaged(c, p)) action = 'fight';
       else if (p.health > 0 && p.faction === p.shipId && (room.health < 100 || room.breach > 0 || room.fire > 0)) action = 'repair';
     }
-    actors.push({ pirate: p, ...point, faceLeft, height, action });
+    if (action === 'walk' && boxes[roomIndex(p.shipId, 1)].x < boxes[roomIndex(p.shipId, 0)].x) faceLeft = !faceLeft;
+    const actor = { pirate: p, ...point, faceLeft, height, action };
+    art?.place(actor);
+    actors.push(actor);
   }
   if (selected && walking(selected) && selected.health > 0) {
     const at = actors.find(a => a.pirate === selected), ship = selected.shipId;
     const { route: rooms } = tripOf(c[ship].rooms, selected);
-    route = at && { from: { x: at.x, y: at.y }, stops: rooms.map((_, i) => project(ship, wayPoint(ship, rooms, i, selected))) };
+    const stops = rooms.flatMap((room, i) => {
+      const previous = rooms[i - 1] ?? selected.room;
+      const ladder = boxes[roomIndex(ship, room)].ladder;
+      const end = project(ship, wayPoint(ship, rooms, i, selected));
+      if (ladder === undefined || Math.abs(previous - room) !== 3) return [end];
+      const landing = project(ship, { x: room % 3 + ladder, y: Math.floor(room / 3) });
+      return [landing, end];
+    });
+    route = at && { from: { x: at.x, y: at.y }, stops };
   }
   actors.sort((a, b) => Number(a.pirate === selected) - Number(b.pirate === selected));
   const badges: (() => void)[] = [];
   for (const actor of actors) {
-    const center = drawActor(ctx, c, actor, actor.pirate === selected, time, badges, marks?.get(actor.pirate.id));
+    const center = drawActor(ctx, c, actor, actor.pirate === selected, time, badges, marks?.get(actor.pirate.id), art);
     const p = actor.pirate;
     if (p.faction !== 'player' || p.shipId !== 'player' || p.health <= 0 || p.transit) continue;
     // Split the three-pixel beam between adjacent rooms, even when a walk stops on it.

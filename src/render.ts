@@ -5,12 +5,17 @@ import { BOARDING, allCrew, occupants, type ShipId } from './boarding';
 import { drawFlameArt, drawSeaArt, drawShipArt } from './battle-art';
 import { aimThreshold, clamp, healingRate, incomingBroadside, ROOM_NAMES, SICK_BAY, type Combat, type Effect, type Pirate, type Room } from './combat';
 import { arrivalSeconds, walking } from './movement';
-import { crewColor, drawCrew } from './render-crew';
+import { crewColor, drawCrew, type CrewArt } from './render-crew';
 import { playerThreats, threatBadge, type Threat } from './threats';
 
 export { colors } from './render-crew';
 export interface DrawOptions {
   reducedMotion?: boolean;
+  paintField?: (ctx: CanvasRenderingContext2D, boxes: Box[]) => void;
+  crewArt?: CrewArt;
+  /** Optional projection for the phone playtest. The standard voyage keeps its original layout. */
+  layout?: (width: number, height: number) => Box[];
+  cutawayLabels?: readonly string[];
   /** Ship identities; default Wayward against the Black Fin (or the Pale Sovereign in a ghost battle). */
   identities?: { player: ShipIdentityId; enemy: ShipIdentityId };
   /** Each owned pirate's mark, shared with the crew cards. */
@@ -19,7 +24,14 @@ export interface DrawOptions {
   vfx?: VfxState;
 }
 interface CrewTarget { id: string; x: number; y: number }
-export interface Box { x: number; y: number; w: number; h: number; enemy: boolean; index: number; crewTargets: CrewTarget[] }
+export interface Box {
+  x: number; y: number; w: number; h: number; enemy: boolean; index: number; crewTargets: CrewTarget[];
+  /** Optional cutaway anchors. Ladder is a fraction of the bay from the bow, including the 3px beam. */
+  ladder?: number;
+  feetY?: number;
+  /** A custom gun draws its own flash. Its projectile still follows the real battle event. */
+  muzzle?: { x: number; y: number };
+}
 type Context = CanvasRenderingContext2D;
 const fullCircle = Math.PI * 2;
 
@@ -269,7 +281,7 @@ function shipStatus(ctx: Context, c: Combat, boxes: Box[], compact: boolean, id:
   lettering(ctx, id.label, x + 16, y, id.palette.label, right - x - 16);
 }
 
-function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefined, aim: boolean, hidden: number, compact: boolean) {
+function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefined, aim: boolean, hidden: number, compact: boolean, labels?: readonly string[]) {
   const ship = b.enemy ? 'enemy' : 'player';
   const r = c[ship].rooms[b.index], capture = c.boarding.capture[ship][b.index];
   const targeted = b.enemy && c.target === b.index;
@@ -280,7 +292,7 @@ function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefine
     ctx.strokeStyle = targeted ? '#ffd077' : ordered ? crewColor(c, selected!) : '#9aceb5';
     ctx.lineWidth = targeted || ordered ? 2 : 1; ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
   }
-  const size = compact ? 10 : 11;
+  const size = labels ? clamp(Math.round(b.w / 11), 12, 17) : compact ? 10 : 11;
   let labelRight = right;
   if (targeted) {
     ctx.lineWidth = 1.6; ctx.strokeStyle = '#ffd077';
@@ -297,8 +309,8 @@ function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefine
     lettering(ctx, `${arrivalSeconds(c[ship].rooms, selected).toFixed(1)}s`, labelRight, b.y + 11, crewColor(c, selected));
     labelRight -= 25;
   }
-  ctx.textAlign = 'left'; ctx.font = 'bold ' + size + 'px ui-monospace, monospace';
-  lettering(ctx, ROOM_NAMES[b.index], b.x + 5, b.y + size + 1, targeted ? '#ffe09b' : '#f0ecd7', labelRight - b.x - 7);
+  ctx.textAlign = 'left'; ctx.font = 'bold ' + size + (labels ? 'px system-ui, sans-serif' : 'px ui-monospace, monospace');
+  lettering(ctx, labels?.[b.index] ?? ROOM_NAMES[b.index], b.x + 5, b.y + size + (labels ? 3 : 1), targeted ? '#ffe09b' : '#f0ecd7', labelRight - b.x - 7);
   if (r.breach > .01) {
     ctx.font = 'bold 14px serif'; lettering(ctx, '≋', right - 10, b.y + 25, '#9ee2e8');
   }
@@ -319,7 +331,7 @@ function roomStatus(ctx: Context, c: Combat, b: Box, selected: Pirate | undefine
 }
 
 function muzzle(source: Box) {
-  return { x: source.x + source.w * (source.enemy ? .07 : .50), y: source.y + source.h * .58 };
+  return source.muzzle ?? { x: source.x + source.w * (source.enemy ? .07 : .50), y: source.y + source.h * .58 };
 }
 
 function drawShot(ctx: Context, effect: Effect, boxes: Box[], reduced: boolean, hasVfx: boolean) {
@@ -334,7 +346,7 @@ function drawShot(ctx: Context, effect: Effect, boxes: Box[], reduced: boolean, 
     y: startY + (endY - startY) * t - Math.sin(t * Math.PI) * Math.min(30, source.h * .55),
   });
   ctx.save();
-  if (!hasVfx && age < .34) {
+  if (!hasVfx && !source.muzzle && age < .34) {
     ctx.save(); ctx.translate(Math.round(startX), Math.round(startY)); ctx.scale(direction, 1);
     const size = age < .21 ? 1 : .7; ctx.scale(size, size);
     ctx.fillStyle = '#ef772e'; ctx.fillRect(-1, -4, 13, 9); ctx.fillRect(7, -7, 4, 15);
@@ -474,7 +486,7 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
   }
-  const boxes = layoutRooms(w, h), ships = [boxes.slice(0, 6), boxes.slice(6)];
+  const boxes = (options.layout ?? layoutRooms)(w, h), ships = [boxes.slice(0, 6), boxes.slice(6)];
   let ctx: Context | null;
   try { ctx = canvas.getContext('2d'); } catch { ctx = null; }
   if (!ctx || typeof ctx.setTransform !== 'function') {
@@ -489,31 +501,36 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
   const selectedPirate = typeof selected === 'string' ? allCrew(c).find(p => p.id === selected)
     : selected === null ? undefined : c.player.crew[selected];
 
-  if (!drawSeaArt(ctx, w, h, waterline)) fallbackSea(ctx, w, h, waterline, clock);
   const reduced = !!options.reducedMotion, vfx = options.vfx;
   const ids = options.identities ?? { player: 'wayward', enemy: c.ghost ? 'pale-sovereign' : 'black-fin' };
   const box = (ship: ShipId, room: number) => boxes[(ship === 'enemy' ? 6 : 0) + room];
-  for (const rooms of ships) {
-    const first = rooms[0], enemy = first.enemy, side = enemy ? 'enemy' : 'player';
-    const id = SHIPS[ids[side]], ghost = id.id === 'pale-sovereign';
-    const sx = first.x - 10, shipW = first.w * 3 + 28, top = first.y;
-    const jolt = vfx ? shakeOffset(vfx, side, c.elapsed, reduced) : { x: 0, y: 0 };
-    // Animate only the silhouette behind the cutaway. The interior and controls stay aligned.
-    ctx.save(); ctx.translate(jolt.x, jolt.y);
-    if (top > 72) rigging(ctx, id, sx, shipW, top, h, enemy, ghost);
-    hull(ctx, id, sx, shipW, top, first.h, enemy);
-    ctx.restore();
-    if (!drawShipArt(ctx, rooms, enemy, ghost)) fallbackRooms(ctx, rooms);
-    trim(ctx, id, sx, shipW, top);
+  if (options.paintField) options.paintField(ctx, boxes);
+  else {
+    if (!drawSeaArt(ctx, w, h, waterline)) fallbackSea(ctx, w, h, waterline, clock);
+    for (const rooms of ships) {
+      const first = rooms[0], enemy = first.enemy, side = enemy ? 'enemy' : 'player';
+      const id = SHIPS[ids[side]], ghost = id.id === 'pale-sovereign';
+      const sx = first.x - 10, shipW = first.w * 3 + 28, top = first.y;
+      const jolt = vfx ? shakeOffset(vfx, side, c.elapsed, reduced) : { x: 0, y: 0 };
+      // Animate only the silhouette behind the cutaway. The interior and controls stay aligned.
+      ctx.save(); ctx.translate(jolt.x, jolt.y);
+      if (top > 72) rigging(ctx, id, sx, shipW, top, h, enemy, ghost);
+      hull(ctx, id, sx, shipW, top, first.h, enemy);
+      ctx.restore();
+      if (!drawShipArt(ctx, rooms, enemy, ghost)) fallbackRooms(ctx, rooms);
+      trim(ctx, id, sx, shipW, top);
+    }
   }
   for (const b of boxes) {
     const ship = b.enemy ? 'enemy' : 'player';
     drawHazards(ctx, b, c[ship].rooms[b.index], c.boarding.capture[ship][b.index].captured, clock);
   }
-  const hidden = drawCrew(ctx, c, boxes, selectedPirate, clock, options.marks, reduced);
+  const hidden = drawCrew(ctx, c, boxes, selectedPirate, clock, options.marks, reduced, options.crewArt);
   for (const effect of c.effects) drawShot(ctx, effect, boxes, reduced, !!vfx);
-  for (const rooms of ships) shipStatus(ctx, c, rooms, w < 750, SHIPS[ids[rooms[0].enemy ? 'enemy' : 'player']]);
-  for (const [i, box] of boxes.entries()) roomStatus(ctx, c, box, selectedPirate, aim, hidden[i], w < 750);
+  if (!options.cutawayLabels) {
+    for (const rooms of ships) shipStatus(ctx, c, rooms, w < 750, SHIPS[ids[rooms[0].enemy ? 'enemy' : 'player']]);
+  }
+  for (const [i, box] of boxes.entries()) roomStatus(ctx, c, box, selectedPirate, aim, hidden[i], w < 750, options.cutawayLabels);
   // Grappling hooks: a dashed line while attaching, with the grapple travelling along it.
   for (const p of allCrew(c)) {
     const t = p.transit; if (t?.phase !== 'attachment' || t.retreat) continue;
@@ -535,7 +552,11 @@ export function drawBattle(canvas: HTMLCanvasElement, c: Combat, selected: numbe
 }
 
 function drawEffects(ctx: CanvasRenderingContext2D, vfx: VfxState, box: (ship: ShipId, room: number) => Box, now: number, reduced: boolean, small: boolean) {
-  for (const b of vfx.bursts) drawBurst(ctx, b, box(b.ship, b.room), progress(b.born, b.life, now), reduced);
+  for (const b of vfx.bursts) {
+    const room = box(b.ship, b.room);
+    if (b.kind === 'muzzle' && room.muzzle) continue;
+    drawBurst(ctx, b, room, progress(b.born, b.life, now), reduced);
+  }
   // Pop-ups on top, stacked per room so simultaneous events stay legible.
   const stacks = new Map<string, number>();
   for (const p of [...vfx.popups].sort((a, b) => a.seq - b.seq)) {
