@@ -1,2 +1,10 @@
 import { defineConfig } from 'vite';
-export default defineConfig({ base: '/skeleton-crew/' });
+
+// Keep opt-in studies out of the voyage and the public Pages artifact.
+export default defineConfig(({ mode }) => mode === 'ink' ? {
+  base: './',
+  build: {
+    outDir: 'work/ink-preview',
+    rollupOptions: { input: { views: 'views.html', shot: 'shot.html' } },
+  },
+} : { base: '/skeleton-crew/' });

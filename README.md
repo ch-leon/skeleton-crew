@@ -29,6 +29,12 @@ A typical battle lasts **3–5 active minutes**, excluding tactical pauses. The 
 
 **Special answers:** every encounter has two ordinary choices, and at least one is always free. Who and what you have aboard can open a third, outlined in brass with the reason: “✚ Nell can help”, “⚒ Shipwright’s Knot aboard” or “∞ Rook and Nell, bonded”. It trades differently rather than better, often in the health of the pirate who helps, which they carry into the next battle. A pirate too hurt to pay that price cannot offer. Lose the pirate and you lose the answer. Each choice shows what it will really do, and the ship’s log names who or what helped.
 
+## Black Fin phone playtest
+
+Run `npm run dev` and open [the Ink battle](http://localhost:5173/skeleton-crew/views.html) or [Rook’s cannon drill](http://localhost:5173/skeleton-crew/shot.html). The [playtest guide](docs/BLACK-FIN-VIEWS.md) covers the camera, orders and a five-pirate example. The separate [replay](docs/INK-SHOT.md) lets you inspect a single shot at different scales.
+
+`npm run build` checks both playtests and writes them to `work/ink-preview/`. Only the regular voyage in `dist/` goes to GitHub Pages.
+
 ## Develop and verify
 
 Requires Node.js **22.12+** (or 24) and npm.
